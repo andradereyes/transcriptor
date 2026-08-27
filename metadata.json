@@ -1,0 +1,6 @@
+{
+  "name": "Transcriptor de Clases en Español Chileno",
+  "description": "Transcripción de clases grabadas en español chileno con vocabulario personalizado y comparación lado a lado usando Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

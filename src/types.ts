@@ -1,39 +1,61 @@
-export interface AudioFile {
-  file: File;
-  name: string;
-  size: number;
-  type: string;
-  previewUrl: string;
-  duration?: number;
-}
-
-export interface TranscriptionSingleResult {
+export interface Word {
+  /** Texto de la palabra, con su espacio inicial si lo tiene. */
   text: string;
-  useVocabulary: boolean;
-  vocabularyApplied: string[];
-  filename: string;
-  timestamp: string;
-  durationSeconds?: number;
+  /** Probabilidad que el modelo le dio a la palabra (0 a 1). */
+  p: number;
 }
 
-export interface TranscriptionCompareResult {
-  withVocabulary: string;
-  withoutVocabulary: string;
-  vocabularyApplied: string[];
-  filename: string;
-  timestamp: string;
+export interface Segment {
+  /** Segundos desde el inicio del audio. */
+  start: number;
+  end: number;
+  words: Word[];
+  /** Aviso si el tramo parece problemático (por ejemplo, texto repetido). */
+  warning?: string;
 }
 
-export type ProcessingStatus = "idle" | "uploading" | "transcribing" | "comparing" | "completed" | "error";
+export type ModelKey = 'turbo' | 'small' | 'base';
 
-export interface ProgressStep {
+export interface ModelInfo {
+  key: ModelKey;
   id: string;
-  label: string;
-  status: "pending" | "in_progress" | "completed";
+  name: string;
+  size: string;
+  note: string;
 }
 
-export interface ApiError {
-  statusCode?: number;
-  isRateLimit: boolean;
-  message: string;
-}
+export const MODELS: ModelInfo[] = [
+  {
+    key: 'turbo',
+    id: 'onnx-community/whisper-large-v3-turbo',
+    name: 'Grande',
+    size: '~1,4 GB',
+    note: 'La mejor precisión. Necesita una tarjeta gráfica razonable.',
+  },
+  {
+    key: 'small',
+    id: 'onnx-community/whisper-small',
+    name: 'Mediano',
+    size: '~300 MB',
+    note: 'Para computadores sin tarjeta dedicada. Más errores.',
+  },
+  {
+    key: 'base',
+    id: 'onnx-community/whisper-base',
+    name: 'Pequeño',
+    size: '~100 MB',
+    note: 'Solo para probar. Comete bastantes errores.',
+  },
+];
+
+export type ToWorker =
+  | { type: 'load'; model: ModelKey; device: 'webgpu' | 'wasm'; fp16: boolean }
+  | { type: 'transcribe'; audio: Float32Array };
+
+export type FromWorker =
+  | { type: 'status'; text: string }
+  | { type: 'download'; loaded: number; total: number }
+  | { type: 'ready'; loadMs: number }
+  | { type: 'progress'; doneSeconds: number; totalSeconds: number; segments: Segment[] }
+  | { type: 'done'; ms: number }
+  | { type: 'error'; message: string };

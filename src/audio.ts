@@ -1,0 +1,120 @@
+export const SAMPLE_RATE = 16000;
+
+/**
+ * Decodifica un archivo de audio o video a 16 kHz mono, que es lo que espera Whisper.
+ * Chrome decodifica primero a la frecuencia original y después convierte, así que un
+ * audio de una hora puede ocupar más de 1 GB de memoria por un momento.
+ */
+export async function decodeAudio(file: File): Promise<Float32Array> {
+  const buffer = await file.arrayBuffer();
+  const ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
+  try {
+    const decoded = await ctx.decodeAudioData(buffer);
+    if (decoded.numberOfChannels === 1) return decoded.getChannelData(0);
+    const out = new Float32Array(decoded.length);
+    for (let c = 0; c < decoded.numberOfChannels; c++) {
+      const data = decoded.getChannelData(c);
+      for (let i = 0; i < out.length; i++) out[i] += data[i];
+    }
+    const n = decoded.numberOfChannels;
+    for (let i = 0; i < out.length; i++) out[i] /= n;
+    return out;
+  } finally {
+    void ctx.close();
+  }
+}
+
+export interface Chunk {
+  /** Posición en muestras. */
+  start: number;
+  end: number;
+  /** El tramo no tiene voz y no vale la pena mandarlo al modelo. */
+  silent: boolean;
+}
+
+const FRAME = 320; // 20 ms
+const MAX_CHUNK_S = 29.5; // Whisper procesa 30 s; dejamos un margen.
+const MIN_CUT_S = 18; // Desde aquí buscamos una pausa para cortar.
+
+/** Energía en decibeles de cada cuadro de 20 ms. */
+function frameEnergies(audio: Float32Array): Float32Array {
+  const n = Math.floor(audio.length / FRAME);
+  const db = new Float32Array(n);
+  for (let f = 0; f < n; f++) {
+    let sum = 0;
+    const o = f * FRAME;
+    for (let i = 0; i < FRAME; i++) sum += audio[o + i] * audio[o + i];
+    db[f] = 10 * Math.log10(sum / FRAME + 1e-10);
+  }
+  return db;
+}
+
+function percentile(values: Float32Array, q: number): number {
+  const sorted = Float32Array.from(values).sort();
+  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? -100;
+}
+
+/**
+ * Corta el audio en tramos de menos de 30 s. Cada corte se hace en el punto más
+ * silencioso entre los 18 y los 29,5 s del tramo, así no quedan palabras partidas
+ * y no hace falta solapar tramos.
+ */
+export function splitAtPauses(audio: Float32Array): { chunks: Chunk[]; speechLevel: number } {
+  const db = frameEnergies(audio);
+  const total = audio.length;
+  if (db.length === 0) return { chunks: [], speechLevel: 0 };
+
+  // Piso de ruido: el 10 % más silencioso del audio.
+  const floor = percentile(db, 0.1);
+  const speechLevel = floor + 12;
+
+  // Energía suavizada en 100 ms para no cortar en el hueco de una consonante.
+  const smooth = new Float32Array(db.length);
+  for (let f = 0; f < db.length; f++) {
+    let s = 0;
+    let c = 0;
+    for (let k = f - 2; k <= f + 2; k++) {
+      if (k >= 0 && k < db.length) {
+        s += db[k];
+        c++;
+      }
+    }
+    smooth[f] = s / c;
+  }
+
+  const chunks: Chunk[] = [];
+  let start = 0;
+  while (start < total) {
+    let end: number;
+    if (total - start <= MAX_CHUNK_S * SAMPLE_RATE) {
+      end = total;
+    } else {
+      const from = Math.floor((start + MIN_CUT_S * SAMPLE_RATE) / FRAME);
+      const to = Math.floor((start + MAX_CHUNK_S * SAMPLE_RATE) / FRAME);
+      let best = to;
+      for (let f = from; f <= to && f < smooth.length; f++) {
+        if (smooth[f] < smooth[best]) best = f;
+      }
+      end = best * FRAME + FRAME / 2;
+    }
+
+    // Un tramo es silencio si casi ningún cuadro supera el nivel de voz.
+    const f0 = Math.floor(start / FRAME);
+    const f1 = Math.max(f0 + 1, Math.floor(end / FRAME));
+    let loud = 0;
+    for (let f = f0; f < f1 && f < db.length; f++) if (db[f] > speechLevel) loud++;
+    const silent = loud < 0.03 * (f1 - f0);
+
+    chunks.push({ start, end, silent });
+    start = end;
+  }
+  return { chunks, speechLevel };
+}
+
+/** Indica si un fragmento tiene voz, con el nivel calculado por splitAtPauses. */
+export function hasSpeech(audio: Float32Array, speechLevel: number): boolean {
+  const db = frameEnergies(audio);
+  let loud = 0;
+  for (const v of db) if (v > speechLevel) loud++;
+  return db.length > 0 && loud >= 0.03 * db.length;
+}

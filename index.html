@@ -1,18 +1,99 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>My Google AI Studio App</title>
-    <meta name="description" content="An application built with Google AI Studio." />
-    <meta property="og:title" content="My Google AI Studio App" />
-    <meta property="og:description" content="An application built with Google AI Studio." />
-    <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <title>Transcriptor</title>
+    <meta name="description" content="Transcribe audios en español en tu propio computador. El audio no sale de tu navegador." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <header class="top">
+      <div class="wrap top-inner">
+        <a class="mark" href="/">
+          <img src="/favicon.svg" alt="" width="22" height="22" />
+          Transcriptor
+        </a>
+        <span class="pill">versión de prueba</span>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="intro" id="intro">
+        <h1>Transcribe tus audios en tu propio computador</h1>
+        <p>
+          El audio no sale de tu navegador. Las palabras de las que el modelo no está seguro quedan
+          marcadas, para que revises solo esas.
+        </p>
+      </section>
+
+      <section class="card" id="setup">
+        <div class="step">
+          <h2><span class="num">1</span> Elige el audio</h2>
+          <label class="drop" id="drop">
+            <input type="file" id="file" accept="audio/*,video/*" />
+            <span class="drop-empty">
+              <strong>Arrastra un archivo aquí</strong> o haz clic para elegirlo
+              <small>MP3, M4A, WAV, OGG o un video. Clases de una hora o más funcionan.</small>
+            </span>
+            <span class="drop-file" hidden>
+              <span class="file-name" id="file-name"></span>
+              <small id="file-meta"></small>
+            </span>
+          </label>
+        </div>
+
+        <div class="step">
+          <h2><span class="num">2</span> Elige el modelo</h2>
+          <div class="models" id="models"></div>
+          <p class="note" id="device-note">Revisando qué puede usar este navegador…</p>
+        </div>
+
+        <div class="actions">
+          <button class="primary" id="start" disabled>Transcribir</button>
+          <span class="hint">Idioma: español. El modelo se descarga una sola vez y queda guardado.</span>
+        </div>
+      </section>
+
+      <section class="card working" id="working" hidden>
+        <p class="work-title" id="work-title">Preparando…</p>
+        <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
+        <p class="work-detail" id="work-detail"></p>
+      </section>
+
+      <section class="card error" id="error" hidden>
+        <p><strong>No se pudo terminar.</strong> <span id="error-text"></span></p>
+      </section>
+
+      <section id="result" hidden>
+        <div class="player card">
+          <audio id="audio" controls preload="metadata"></audio>
+          <div class="tools">
+            <label class="threshold">
+              Marcar si la confianza es menor a <output id="threshold-value">50 %</output>
+              <input type="range" id="threshold" min="10" max="90" step="5" value="50" />
+            </label>
+            <span class="doubt-count" id="doubt-count"></span>
+            <span class="spacer"></span>
+            <button id="next-doubt">Siguiente dudosa</button>
+          </div>
+        </div>
+
+        <div class="result-head">
+          <p class="stats" id="stats"></p>
+          <button id="copy">Copiar texto</button>
+          <button id="download">Descargar .txt</button>
+        </div>
+        <article class="sheet" id="transcript"></article>
+      </section>
+    </main>
+
+    <footer class="wrap foot">
+      <p>
+        Usa Whisper (OpenAI) con Transformers.js, directamente en el navegador. Hecho con ayuda de IA.
+      </p>
+    </footer>
+
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
-

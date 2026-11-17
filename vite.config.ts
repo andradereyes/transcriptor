@@ -1,21 +1,18 @@
-import tailwindcss from '@tailwindcss/vite';
-import react from '@vitejs/plugin-react';
-import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
-export default defineConfig(() => {
-  return {
-    plugins: [react(), tailwindcss()],
-    resolve: {
-      alias: {
-        '@': path.resolve(__dirname, '.'),
-      },
-    },
-    server: {
-      host: '0.0.0.0',
-      port: 3000,
-      hmr: process.env.DISABLE_HMR !== 'true',
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
-    },
-  };
+// Transformers.js descarga el runtime wasm de ONNX desde el CDN de jsDelivr, pero Vite
+// igual copia una versión al build. Ese archivo pesa más de 25 MiB (el límite por archivo
+// de Cloudflare) y nunca se usa, así que se quita.
+const dropUnusedWasm = (): Plugin => ({
+  name: 'drop-unused-wasm',
+  generateBundle(_, bundle) {
+    for (const name of Object.keys(bundle)) if (name.endsWith('.wasm')) delete bundle[name];
+  },
+});
+
+export default defineConfig({
+  optimizeDeps: { exclude: ['@huggingface/transformers'] },
+  plugins: [dropUnusedWasm()],
+  worker: { format: 'es', plugins: () => [dropUnusedWasm()] },
+  build: { target: 'es2022' },
 });

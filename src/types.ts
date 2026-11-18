@@ -31,7 +31,7 @@ export const MODELS: ModelInfo[] = [
 
 export type ToWorker =
   | { type: 'load'; model: ModelKey; device: 'webgpu' | 'wasm'; fp16: boolean }
-  | { type: 'transcribe'; audio: Float32Array };
+  | { type: 'transcribe'; audio: Float32Array; batch: number };
 
 export type FromWorker =
   | { type: 'status'; text: string }
@@ -54,7 +54,7 @@ export type FromWorker =
   | {
       type: 'done';
       ms: number;
-      /** Por tramo: segundos de audio, tokens generados, ms hasta el primer token y ms en total. */
+      /** Por lote: segundos de audio, tokens generados, ms hasta el primer token y ms en total. */
       timings: { audioS: number; tokens: number; tries: number; firstStepMs: number; totalMs: number }[];
     }
   | { type: 'error'; message: string };

@@ -45,6 +45,8 @@ let duration = 0;
 let device: 'webgpu' | 'wasm' = 'wasm';
 let fp16 = false;
 let recommended: ModelKey = 'turbo';
+/** Tramos que se procesan a la vez. Se puede forzar con ?lote=N en la dirección, para comparar. */
+let batch = 1;
 let selected: ModelKey = 'turbo';
 
 /* ---------- Qué puede usar este dispositivo ---------- */
@@ -67,6 +69,11 @@ async function detectDevice() {
     /* sin WebGPU */
   }
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+  // Procesar varios tramos a la vez está en prueba: por ahora solo con ?lote=N.
+  batch = 1;
+  const forced = Number(new URLSearchParams(location.search).get('lote'));
+  if (forced >= 1 && forced <= 8) batch = Math.floor(forced);
+
   if (device === 'webgpu' && fp16 && vendor !== 'intel' && memory >= 8) recommended = 'turbo';
   else if (device === 'webgpu' || memory >= 8) recommended = 'small';
   else recommended = 'base';
@@ -333,7 +340,7 @@ async function run() {
       wave.setProgress(seconds / duration);
       clockEl.textContent = `${formatTime(seconds)} / ${formatTime(duration)}`;
     };
-    send({ type: 'transcribe', audio }, [audio.buffer]);
+    send({ type: 'transcribe', audio, batch }, [audio.buffer]);
     const done = await until('done', (msg) => {
       if (msg.type === 'progress') {
         appendSegments(msg.segments);
@@ -356,10 +363,10 @@ async function run() {
     statsEl.textContent =
       `${words.toLocaleString('es')} palabras · ${formatTime(done.ms / 1000)} de proceso ` +
       `(${(duration / (done.ms / 1000)).toFixed(1).replace('.', ',')}× tiempo real) · ` +
-      `${modelInfo.name.toLowerCase()} · ${device === 'webgpu' ? 'GPU' : 'CPU'}`;
+      `${modelInfo.name.toLowerCase()} · ${device === 'webgpu' ? 'GPU' : 'CPU'} · lote de ${batch}`;
     console.table(
       done.timings.map((t) => ({
-        'audio (s)': t.audioS,
+        'audio del lote (s)': t.audioS,
         tokens: t.tokens,
         intentos: t.tries,
         'primer token (ms)': t.firstStepMs,

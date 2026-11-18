@@ -1,29 +1,53 @@
 # Transcriptor
 
-Transcribe audios en español directamente en el navegador, con Whisper. El audio no sale del computador: no hay servidor, ni cuenta, ni límite de minutos.
+Transcribe audios en español directamente en el navegador, con Whisper. El audio no sale del dispositivo: no hay servidor, ni cuenta, ni límite de minutos.
+
+**[transcribe.andradereyes.cl](https://transcribe.andradereyes.cl)**
 
 Reemplaza una versión anterior que dependía de un modelo de Google en vista previa y fallaba cuando había mucha demanda.
 
-## Qué hace (por ahora)
+## Qué hace
 
-- Transcribe en español fijo, sin detección automática de idioma.
-- Marca con un subrayado las palabras de las que el modelo no está seguro, para revisar solo esas. El umbral se puede mover.
-- Al hacer clic en una palabra, el audio salta a ese momento.
-- Copia el texto o lo descarga como `.txt` con marcas de tiempo.
+- **Transcribe en español**, sin detección automática de idioma (la detección se equivoca con muletillas y frases cortas).
+- **Muestra la forma de onda del audio.** Antes de transcribir se puede escuchar y elegir un tramo: arrastrando sobre la onda, escribiendo el minuto en «Desde» y «Hasta» o con el botón «Aquí».
+- **El texto aparece mientras avanza**, con las últimas palabras que va escribiendo el modelo. Se puede pausar, detener y seguir después desde donde quedó.
+- **Marca las palabras dudosas**, las que el modelo no está seguro de haber oído bien, para revisar solo esas. Se elige cuántas marcar: pocas, normal o muchas. También aparecen como rayitas bajo la onda.
+- **Permite corregir en la página.** Al tocar una palabra suena ese momento y se puede corregir. «Revisar» recorre las dudosas una por una. Se pueden unir palabras («Lolla palooza» → «Lollapalooza») y aplicar una corrección a todas las veces que aparece, incluidas las que lleguen después.
+- **Funciona como reproductor:** play, ±10 s, velocidad, zoom en la onda (botones, pellizco o Ctrl + rueda; Shift + rueda o arrastrar para moverse) y resaltado de la frase que suena.
+- **Avisa al terminar** con un sonido corto, que se puede apagar.
+- **Exporta:** copia el texto o lo descarga como `.txt` con marcas de tiempo.
+- **Apariencia:** tema automático, claro u oscuro, y ocho colores de acento.
 
-Está en una etapa temprana. Lo que viene: corregir el texto, vocabulario propio que aprende de las correcciones, exportar a Word y subtítulos, y un modo que usa un servicio externo para computadores lentos.
+## Modelos
+
+| Opción | Modelo | Para qué |
+|---|---|---|
+| Preciso | Whisper large-v3-turbo | El mejor resultado. Necesita una tarjeta gráfica razonable. |
+| Equilibrado | Whisper small | Computadores con gráfica integrada. |
+| Rápido | Whisper base | Equipos lentos. Se equivoca bastante. |
+
+La página recomienda uno según el dispositivo. El modelo se descarga una vez, queda en la caché del navegador y se puede borrar desde la misma página.
+
+Como referencia, en un notebook con gráfica integrada Intel y 8 GB de RAM, el modelo Preciso transcribe más o menos a la velocidad del audio: una hora de audio tarda cerca de una hora. En un celular sin aceleración es varias veces más lento.
 
 ## Cómo funciona
 
-- **Modelo:** Whisper large-v3-turbo (opción «Preciso»), small («Equilibrado») o base («Rápido»), versión ONNX de [onnx-community](https://huggingface.co/onnx-community), ejecutado con [Transformers.js](https://github.com/huggingface/transformers.js) sobre WebGPU. Se descarga una vez (~1,4 GB el grande) y queda en la caché del navegador.
-- **Audios largos:** Whisper procesa 30 segundos a la vez. El audio se corta en tramos de menos de 30 s, siempre en el punto más silencioso entre los 18 y los 29,5 s, para no partir palabras. Los tramos sin voz se saltan, porque Whisper tiende a inventar frases en el silencio.
-- **Palabras dudosas:** durante la generación se guarda la probabilidad que el modelo le dio a cada token. Una palabra es tan segura como su token menos seguro. La puntuación no cuenta.
+- **Ejecución:** [Transformers.js](https://github.com/huggingface/transformers.js) corre el modelo (versión ONNX de [onnx-community](https://huggingface.co/onnx-community)) sobre WebGPU, o sobre el procesador si no hay WebGPU, dentro de un Web Worker para no congelar la página.
+- **Audios largos:** Whisper procesa 30 segundos a la vez. El audio se corta en tramos de menos de 30 s, en el punto más silencioso entre los 18 y los 29,5 s, para no partir palabras. Los tramos sin voz se saltan, porque Whisper tiende a inventar frases en el silencio. Si el modelo termina un tramo antes de tiempo y queda voz, ese resto se transcribe aparte.
+- **Palabras dudosas:** durante la generación se guarda la probabilidad que el modelo le dio a cada token. Una palabra es tan segura como su token menos seguro, sin contar la puntuación.
+- **Bucles de repetición:** con ruido o silencio, Whisper a veces repite lo mismo («. . . . .»). Cuando pasa, se detiene ese tramo y se reintenta con algo de azar (temperatura 0,4 y luego 0,8), como hace la versión original de Whisper. Si no se arregla, se borra la parte repetida y queda un aviso para escuchar ese tramo.
+- **Sincronía con el audio:** se reproduce una copia en WAV del audio decodificado, no el archivo original, porque Chrome salta de forma imprecisa en los MP3 de tasa variable y el texto quedaba desfasado.
 
-## Requisitos
+## Requisitos y límites
 
-- Chrome o Edge reciente, con WebGPU. Sin WebGPU funciona solo con el procesador y es muy lento.
-- Para el modelo grande, una tarjeta gráfica con unos 4 GB de memoria o más. En computadores con gráfica integrada conviene el modelo mediano, y aun así va a tardar más que la duración del audio.
-- Un audio de una hora ocupa más de 1 GB de memoria por un momento al leerlo. En computadores con 8 GB de RAM puede fallar.
+- Chrome o Edge reciente. Sin WebGPU funciona, pero muy lento.
+- Un audio de una hora ocupa varios cientos de MB de memoria mientras se transcribe. En equipos con 8 GB de RAM puede fallar si hay muchas otras cosas abiertas.
+- Las correcciones se pierden al cerrar la pestaña. Guardarlas como vocabulario que se aplique en la próxima transcripción es lo que sigue.
+- Los tiempos son por frase, no por palabra, así que el resaltado puede adelantarse o atrasarse un poco dentro de una frase.
+
+## En prueba
+
+Procesar varios tramos a la vez debería acelerar la transcripción en tarjetas gráficas dedicadas. Está desactivado por defecto y se prueba agregando `?lote=4` a la dirección. La consola del navegador muestra una tabla con el tiempo de cada lote.
 
 ## Desarrollo
 
@@ -32,8 +56,17 @@ npm install
 npm run dev
 ```
 
-`npm run build` deja la página estática en `dist/`.
+`npm run build` deja la página estática en `dist/`. Se publica en Cloudflare (Workers con archivos estáticos, ver `wrangler.jsonc`) con cada cambio en `main`.
+
+Archivos principales:
+
+- `src/main.ts`: la página (estados, reproductor, revisión y corrección).
+- `src/worker.ts`: carga el modelo y transcribe (confianza por token, lotes, reintentos).
+- `src/audio.ts`: lectura del archivo, corte en tramos y conversión a WAV.
+- `src/tokens.ts`: de tokens a palabras con su confianza y detección de repeticiones.
+- `src/wave.ts`: la forma de onda (progreso, reproductor, zoom y elección de tramo).
+- `src/bg.ts`: el fondo animado del panel.
 
 ## Créditos
 
-Hecho con ayuda de IA (Claude). Usa Whisper de OpenAI y Transformers.js de Hugging Face.
+Hecho con ayuda de IA (Claude). Usa Whisper de OpenAI y Transformers.js de Hugging Face. Tipografías Bricolage Grotesque y Figtree.

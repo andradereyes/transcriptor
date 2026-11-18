@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#ff6b57"/>
-  <g stroke="#2b0c07" stroke-width="2.4" stroke-linecap="round">
+  <rect width="32" height="32" rx="7" fill="#22a355"/>
+  <g stroke="#ffffff" stroke-width="2.4" stroke-linecap="round">
     <line x1="8" y1="13" x2="8" y2="19"/>
     <line x1="12.5" y1="9" x2="12.5" y2="23"/>
     <line x1="17" y1="12" x2="17" y2="20"/>

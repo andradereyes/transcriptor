@@ -47,6 +47,10 @@
             </div>
             <p class="set-label">Color</p>
             <div class="swatches" id="swatches" role="radiogroup" aria-label="Color"></div>
+            <label class="set-switch">
+              <span>Sonido al terminar</span>
+              <input type="checkbox" id="sound-on" />
+            </label>
           </div>
         </div>
 
@@ -69,6 +73,7 @@
           <div class="status">
             <span class="status-title" id="work-title"></span>
             <span class="status-detail" id="work-detail"></span>
+            <span class="status-live only-working" id="work-live"><span id="work-live-text"></span></span>
           </div>
           <span class="percent" id="work-percent"></span>
           <span class="work-actions only-working">
@@ -78,7 +83,24 @@
         </div>
 
         <!-- Antes de transcribir -->
-        <p class="range-hint only-ready" id="range-hint"></p>
+        <div class="range-row only-ready">
+          <button class="mini-play" id="ready-play" aria-label="Escuchar">
+            <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>
+            <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></svg>
+          </button>
+          <span class="range-field">
+            <label for="range-from">Desde</label>
+            <input id="range-from" inputmode="decimal" autocomplete="off" placeholder="0:00" />
+            <button class="here" id="here-from" title="Usar el momento que está sonando">Aquí</button>
+          </span>
+          <span class="range-field">
+            <label for="range-to">Hasta</label>
+            <input id="range-to" inputmode="decimal" autocomplete="off" />
+            <button class="here" id="here-to" title="Usar el momento que está sonando">Aquí</button>
+          </span>
+          <button class="range-all" id="range-all" hidden>Todo el audio</button>
+        </div>
+        <p class="range-hint only-ready" id="range-hint">Toca la onda para escuchar · arrastra para elegir un tramo</p>
         <div class="stage-bottom only-ready">
           <div class="models" id="models" role="radiogroup" aria-label="Modelo"></div>
           <button class="go" id="start" disabled>
@@ -157,7 +179,11 @@
       <p class="pop-hint" id="pop-hint"></p>
     </div>
 
-    <footer class="foot">Hecho con IA</footer>
+
+    <div class="toast" id="toast" role="status" hidden>
+      <svg viewBox="0 0 24 24"><path d="M9.5 16.2 5.3 12a1 1 0 1 0-1.4 1.4l4.9 4.9a1 1 0 0 0 1.4 0L20.1 8.4A1 1 0 1 0 18.7 7l-9.2 9.2Z"/></svg>
+      <span id="toast-text"></span>
+    </div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

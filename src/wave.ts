@@ -118,6 +118,23 @@ export class Waveform {
     this.draw();
   }
 
+  private pulse = false;
+  private raf = 0;
+
+  /** Pulso de luz en el punto que se está transcribiendo, para que se note que sigue trabajando. */
+  setPulse(on: boolean) {
+    if (on === this.pulse) return;
+    this.pulse = on;
+    cancelAnimationFrame(this.raf);
+    if (on && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const tick = () => {
+        this.draw();
+        this.raf = requestAnimationFrame(tick);
+      };
+      this.raf = requestAnimationFrame(tick);
+    } else this.draw();
+  }
+
   /** Vuelve a dibujar (por ejemplo, al cambiar el tema o el color). */
   redraw() {
     this.draw();
@@ -177,7 +194,12 @@ export class Waveform {
     this.canvas.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, { x: e.clientX, startX: e.clientX });
     this.dragged = false;
-    if (this.mode === 'select') this.selectFrom = this.timeAt(e.clientX);
+    if (this.mode === 'select') {
+      const edge = this.edgeAt(e.clientX);
+      // Cerca de un borde del tramo: se arrastra ese borde, fijando el otro.
+      this.selectFrom = edge === 'start' ? this.selection!.end : edge === 'end' ? this.selection!.start : this.timeAt(e.clientX);
+      if (edge) this.dragged = true;
+    }
     if (this.pointers.size === 2) {
       this.selectFrom = null;
       const [p, q] = [...this.pointers.values()];
@@ -190,7 +212,15 @@ export class Waveform {
     const p = this.pointers.get(e.pointerId);
     if (!p) {
       this.canvas.style.cursor =
-        this.mode === 'select' ? 'text' : this.markAt(e) ? 'pointer' : this.zoomed ? 'grab' : 'col-resize';
+        this.mode === 'select'
+          ? this.edgeAt(e.clientX)
+            ? 'ew-resize'
+            : 'text'
+          : this.markAt(e)
+            ? 'pointer'
+            : this.zoomed
+              ? 'grab'
+              : 'col-resize';
       return;
     }
     const dx = e.clientX - p.x;
@@ -225,10 +255,14 @@ export class Waveform {
     if (this.pointers.size < 2) this.pinch = null;
     if (!had || this.pointers.size > 0) return;
     if (this.mode === 'select') {
-      // Un toque sin arrastrar quita el tramo; un tramo muy corto no cuenta.
-      const s = this.selection;
-      if (!this.dragged || !s || s.end - s.start < MIN_SELECTION) this.selection = null;
       this.selectFrom = null;
+      if (!this.dragged) {
+        // Un toque sin arrastrar: escuchar desde ahí (el tramo elegido se mantiene).
+        this.onSeek(this.timeAt(e.clientX));
+        return;
+      }
+      const s = this.selection;
+      if (s && s.end - s.start < MIN_SELECTION) this.selection = null;
       this.draw();
       this.onSelect(this.selection);
       return;
@@ -333,11 +367,38 @@ export class Waveform {
       }
     }
 
+    // Pulso en el borde de lo transcrito: una franja de luz que late.
+    if (this.pulse && this.done.to > this.done.from && this.done.to >= start && this.done.to <= this.view.end) {
+      const x = toX(this.done.to);
+      const beat = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+      const glow = ctx.createLinearGradient(x - 26, 0, x + 6, 0);
+      glow.addColorStop(0, 'rgba(0,0,0,0)');
+      glow.addColorStop(1, doneColor);
+      ctx.globalAlpha = 0.18 + 0.32 * beat;
+      ctx.fillStyle = glow;
+      ctx.fillRect(x - 26, 0, 32, waveH);
+      ctx.globalAlpha = 0.6 + 0.4 * beat;
+      ctx.fillStyle = doneColor;
+      ctx.fillRect(Math.round(x) - 1, 2, 2, waveH - 4);
+      ctx.globalAlpha = 1;
+    }
+
     // Cabezal de reproducción.
     if (this.duration && this.playhead != null && this.playhead >= start && this.playhead <= this.view.end) {
       ctx.fillStyle = this.color('--playhead');
       ctx.fillRect(Math.round(toX(this.playhead)) - 1, 0, 2, waveH);
     }
+  }
+
+  /** Si `clientX` está a pocos píxeles de un borde del tramo elegido, cuál. */
+  private edgeAt(clientX: number): 'start' | 'end' | null {
+    if (!this.selection) return null;
+    const r = this.canvas.getBoundingClientRect();
+    const px = (sec: number) => r.left + ((sec - this.view.start) / this.span) * r.width;
+    const tolerance = 10;
+    if (Math.abs(clientX - px(this.selection.start)) <= tolerance) return 'start';
+    if (Math.abs(clientX - px(this.selection.end)) <= tolerance) return 'end';
+    return null;
   }
 
   /** La palabra dudosa más cercana si el clic fue en la franja de abajo. */

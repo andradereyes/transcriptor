@@ -60,11 +60,9 @@ function transition(change: () => void) {
 type State = 'empty' | 'opening' | 'ready' | 'preparing' | 'working' | 'done';
 
 function setState(state: State) {
-  if (document.body.dataset.state !== state) {
-    transition(() => {
-      document.body.dataset.state = state;
-    });
-  }
+  // Sin transición de vista aquí: bloquearía los clics durante medio segundo. Los cambios
+  // de etapa ya entran con fundidos de CSS; la transición se usa solo cuando el panel sube.
+  document.body.dataset.state = state;
   wave.mode = state === 'ready' ? 'select' : state === 'working' || state === 'done' ? 'play' : 'none';
   // El fondo animado se ve mientras no hay onda que mostrar.
   stageBg.setActive(state === 'empty' || state === 'opening' || state === 'preparing');
@@ -166,9 +164,11 @@ async function refreshModelMeta(el: HTMLElement, id: string, hint: string) {
   const meta = el.querySelector<HTMLElement>('.meta')!;
   if (!(await isCached(id))) {
     meta.textContent = hint;
+    meta.classList.remove('cached');
     return;
   }
   meta.textContent = 'Descargado';
+  meta.classList.add('cached');
   const del = document.createElement('button');
   del.className = 'del';
   del.textContent = 'Borrar';
@@ -242,8 +242,9 @@ async function setFile(f: File | undefined) {
     wavUrl = URL.createObjectURL(toWav(audio));
     clockEl.textContent = formatTime(duration);
     wave.set(computePeaks(audio), duration);
+    audioEl.src = wavUrl;
     selection = null;
-    renderRangeHint();
+    renderRange();
     setState('ready');
     startBtn.disabled = false;
   } catch (err) {
@@ -408,6 +409,8 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
   };
   show(from, '');
   setPending(from, '');
+  liveText.textContent = '';
+  wave.setPulse(true);
   let lastDone = from;
   let totalWork = 0;
   // El tiempo restante se calcula desde que termina el primer tramo con voz: ese
@@ -435,14 +438,18 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
     } else if (msg.type === 'live') {
       showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
       setPending(lastDone, msg.text.trim());
+      showLive(msg.text.trim());
     }
   });
   stopping = false;
   paused = false;
 
   setPending(null, '');
+  liveText.textContent = '';
+  wave.setPulse(false);
   setState('done');
   stoppedAt = done.stoppedAt;
+  if (stoppedAt == null) announceDone();
   if (stoppedAt != null) {
     continueBtn.hidden = false;
     continueBtn.textContent = `Seguir desde ${formatTime(stoppedAt)}`;
@@ -468,6 +475,8 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
 
 function fail(err: unknown) {
   console.error(err);
+  wave.setPulse(false);
+  liveText.textContent = '';
   setPending(null, '');
   worker?.terminate();
   worker = null;
@@ -535,6 +544,7 @@ newBtn.addEventListener('click', () => {
   stoppedAt = null;
   selection = null;
   continueBtn.hidden = true;
+  audioEl.pause();
   clearFile();
   renderModels();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -571,7 +581,7 @@ function playFrom(t: number) {
 
 // Espacio para reproducir o pausar, flechas para moverse (fuera del recuadro de corrección).
 document.addEventListener('keydown', (e) => {
-  if (wave.mode !== 'play' || e.target instanceof HTMLInputElement) return;
+  if (wave.mode === 'none' || e.target instanceof HTMLInputElement) return;
   if (e.key === ' ') {
     e.preventDefault();
     togglePlay();
@@ -579,11 +589,20 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') seekBy(5);
 });
 
-audioEl.addEventListener('play', () => playBtn.classList.add('playing'));
-audioEl.addEventListener('pause', () => playBtn.classList.remove('playing'));
+const readyPlay = $<HTMLButtonElement>('ready-play');
+readyPlay.addEventListener('click', togglePlay);
+audioEl.addEventListener('play', () => {
+  playBtn.classList.add('playing');
+  readyPlay.classList.add('playing');
+});
+audioEl.addEventListener('pause', () => {
+  playBtn.classList.remove('playing');
+  readyPlay.classList.remove('playing');
+});
 audioEl.addEventListener('timeupdate', () => {
   const t = audioEl.currentTime;
   wave.setPlayhead(t, !audioEl.paused);
+  if (state() === 'ready') clockEl.textContent = `${formatTime(t)} / ${formatTime(duration)}`;
   if (state() === 'done') {
     wave.setDone(0, t);
     clockEl.textContent = `${formatTime(t)} / ${formatTime(duration)}`;
@@ -592,26 +611,68 @@ audioEl.addEventListener('timeupdate', () => {
 });
 wave.onSeek = (t) => playFrom(t);
 
-/* Elegir un tramo arrastrando sobre la onda antes de transcribir. */
-const rangeHint = $<HTMLElement>('range-hint');
-function renderRangeHint() {
-  if (!selection) {
-    rangeHint.textContent = 'Arrastra sobre la onda para transcribir solo una parte.';
+/* ---------- Elegir un tramo antes de transcribir ---------- */
+
+const fromInput = $<HTMLInputElement>('range-from');
+const toInput = $<HTMLInputElement>('range-to');
+const rangeAll = $<HTMLButtonElement>('range-all');
+
+/** Lee un tiempo escrito: «4:30», «1:02:15», «4.30» o solo minutos («4»). */
+function parseTime(text: string): number | null {
+  const t = text.trim().replace(/[.,]/g, ':');
+  if (!t) return null;
+  if (!/^\d+(:\d{1,2}){0,2}$/.test(t)) return NaN;
+  const parts = t.split(':').map(Number);
+  if (parts.length === 1) return parts[0] * 60;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+/** Muestra el tramo elegido en los campos Desde / Hasta y en la onda. */
+function renderRange() {
+  fromInput.value = selection ? formatTime(selection.start) : '';
+  toInput.value = selection ? formatTime(selection.end) : '';
+  toInput.placeholder = formatTime(duration);
+  fromInput.classList.remove('bad');
+  toInput.classList.remove('bad');
+  rangeAll.hidden = !selection;
+  wave.setSelection(selection);
+}
+
+/** Aplica un nuevo inicio o fin. Si deja el tramo entero, se vuelve a «todo el audio». */
+function setRange(start: number, end: number) {
+  start = Math.max(0, Math.min(duration, start));
+  end = Math.max(0, Math.min(duration, end));
+  if (end < start) [start, end] = [end, start];
+  selection = end - start < 1 || (start < 0.5 && end > duration - 0.5) ? null : { start, end };
+  renderRange();
+}
+
+function commitInput(input: HTMLInputElement, which: 'start' | 'end') {
+  const value = parseTime(input.value);
+  if (value != null && Number.isNaN(value)) {
+    input.classList.add('bad');
     return;
   }
-  rangeHint.innerHTML = `Solo <b>${formatTime(selection.start)} – ${formatTime(selection.end)}</b>`;
-  const clear = document.createElement('button');
-  clear.textContent = 'Todo el audio';
-  clear.addEventListener('click', () => {
-    selection = null;
-    wave.setSelection(null);
-    renderRangeHint();
-  });
-  rangeHint.append(clear);
+  const start = which === 'start' ? (value ?? 0) : (selection?.start ?? 0);
+  const end = which === 'end' ? (value ?? duration) : (selection?.end ?? duration);
+  setRange(start, end);
 }
+
+for (const [input, which] of [[fromInput, 'start'], [toInput, 'end']] as const) {
+  input.addEventListener('change', () => commitInput(input, which));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') input.blur();
+  });
+}
+$('here-from').addEventListener('click', () => setRange(audioEl.currentTime, selection?.end ?? duration));
+$('here-to').addEventListener('click', () => setRange(selection?.start ?? 0, audioEl.currentTime));
+rangeAll.addEventListener('click', () => {
+  selection = null;
+  renderRange();
+});
 wave.onSelect = (s) => {
   selection = s;
-  renderRangeHint();
+  renderRange();
 };
 
 /* Acercar la onda: botones, pellizco o Ctrl + rueda. */
@@ -1067,6 +1128,73 @@ $('download').addEventListener('click', () => {
   URL.revokeObjectURL(a.href);
   exported = true;
 });
+
+/* ---------- Aviso al terminar ---------- */
+
+const liveText = $<HTMLElement>('work-live-text');
+const liveBox = $<HTMLElement>('work-live');
+
+/** Últimas palabras que escribe el modelo: las que caben, recortando por la izquierda. */
+function showLive(text: string) {
+  const fits = Math.max(20, Math.floor(liveBox.clientWidth / 7.2));
+  const cut = text.length > fits;
+  liveText.textContent = cut ? text.slice(-fits).replace(/^\S*\s/, '') : text;
+  liveBox.classList.toggle('cut', cut);
+}
+const soundOn = $<HTMLInputElement>('sound-on');
+soundOn.checked = localStorage.getItem('sonido') !== 'no';
+soundOn.addEventListener('change', () => localStorage.setItem('sonido', soundOn.checked ? 'si' : 'no'));
+
+let audioCtx: AudioContext | null = null;
+/** El navegador solo deja sonar si antes hubo un clic: se prepara al tocar «Transcribir». */
+function unlockSound() {
+  audioCtx ??= new AudioContext();
+  void audioCtx.resume();
+}
+startBtn.addEventListener('click', unlockSound);
+
+/** Tres notas cortas y suaves, hacia arriba (mi, sol, do). */
+function chime() {
+  if (!audioCtx || !soundOn.checked) return;
+  const now = audioCtx.currentTime;
+  [659.25, 783.99, 1046.5].forEach((freq, i) => {
+    const t = now + i * 0.12;
+    const osc = audioCtx!.createOscillator();
+    const gain = audioCtx!.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.18, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + (i === 2 ? 0.9 : 0.35));
+    osc.connect(gain).connect(audioCtx!.destination);
+    osc.start(t);
+    osc.stop(t + 1);
+  });
+}
+
+const toast = $<HTMLElement>('toast');
+let toastTimer = 0;
+function showToast(text: string) {
+  $('toast-text').textContent = text;
+  toast.classList.remove('out');
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toast.classList.add('out');
+    toastTimer = window.setTimeout(() => (toast.hidden = true), 300);
+  }, 4000);
+}
+
+const baseTitle = document.title;
+function announceDone() {
+  chime();
+  showToast('La transcripción terminó');
+  // Si la pestaña no está a la vista, el título también avisa hasta volver.
+  if (document.hidden) {
+    document.title = '✓ Lista · ' + baseTitle;
+    document.addEventListener('visibilitychange', () => (document.title = baseTitle), { once: true });
+  }
+}
 
 /* ---------- Apariencia: tema y color ---------- */
 

@@ -1,54 +1,79 @@
+import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource-variable/figtree';
 import './style.css';
 import { decodeAudio } from './audio';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
+import { Waveform, computePeaks } from './wave';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const fileInput = $<HTMLInputElement>('file');
-const drop = $<HTMLLabelElement>('drop');
+const dropBox = $<HTMLElement>('drop');
+const fileNameEl = $<HTMLElement>('file-name');
+const clockEl = $<HTMLElement>('clock');
 const startBtn = $<HTMLButtonElement>('start');
 const deviceNote = $<HTMLParagraphElement>('device-note');
 const modelsBox = $<HTMLDivElement>('models');
-const setup = $<HTMLElement>('setup');
-const working = $<HTMLElement>('working');
 const workTitle = $<HTMLElement>('work-title');
 const workDetail = $<HTMLElement>('work-detail');
 const workPercent = $<HTMLElement>('work-percent');
-const barEl = $<HTMLElement>('bar');
-const barFill = $<HTMLElement>('bar-fill');
 const errorBox = $<HTMLElement>('error');
-const result = $<HTMLElement>('result');
 const audioEl = $<HTMLAudioElement>('audio');
+const playBtn = $<HTMLButtonElement>('play');
 const transcriptEl = $<HTMLElement>('transcript');
 const statsEl = $<HTMLElement>('stats');
 const reviewCount = $<HTMLElement>('review-count');
 const reviewBtn = $<HTMLButtonElement>('review');
+const newBtn = $<HTMLButtonElement>('new');
 const pop = $<HTMLElement>('pop');
 const popInput = $<HTMLInputElement>('pop-input');
 const popOk = $<HTMLButtonElement>('pop-ok');
 const popHint = $<HTMLElement>('pop-hint');
-const newBtn = $<HTMLButtonElement>('new');
+
+const wave = new Waveform($<HTMLCanvasElement>('wave'));
+
+type State = 'empty' | 'ready' | 'working' | 'done';
+function setState(state: State) {
+  document.body.dataset.state = state;
+  wave.interactive = state === 'done';
+}
 
 let file: File | null = null;
+/** Audio decodificado del archivo elegido. Se entrega al worker al transcribir. */
+let audioPromise: Promise<Float32Array> | null = null;
+let duration = 0;
 let device: 'webgpu' | 'wasm' = 'wasm';
 let fp16 = false;
+let recommended: ModelKey = 'turbo';
 let selected: ModelKey = 'turbo';
 
-/* ---------- Qué puede usar este navegador ---------- */
+/* ---------- Qué puede usar este dispositivo ---------- */
 
+/**
+ * Elige el modelo recomendado. Es una estimación: el navegador no dice cuánta memoria
+ * tiene la tarjeta gráfica, pero sí si hay aceleración y de qué marca es.
+ * Las gráficas Intel suelen ser integradas y comparten la memoria del computador.
+ */
 async function detectDevice() {
+  let vendor = '';
   try {
-    const adapter = await navigator.gpu?.requestAdapter();
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
     if (adapter) {
       device = 'webgpu';
       fp16 = adapter.features.has('shader-f16');
+      vendor = (adapter.info?.vendor ?? '').toLowerCase();
     }
   } catch {
     /* sin WebGPU */
   }
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+  if (device === 'webgpu' && fp16 && vendor !== 'intel' && memory >= 8) recommended = 'turbo';
+  else if (device === 'webgpu' || memory >= 8) recommended = 'small';
+  else recommended = 'base';
+
   if (device !== 'webgpu') {
     deviceNote.hidden = false;
-    deviceNote.textContent = 'En este navegador va a ser lento. Funciona mejor en Chrome en un computador.';
+    deviceNote.textContent = 'Sin aceleración en este navegador: va a ir lento.';
   }
 }
 
@@ -56,8 +81,7 @@ async function detectDevice() {
 
 function renderModels() {
   const saved = localStorage.getItem('modelo') as ModelKey | null;
-  const fallback: ModelKey = device === 'webgpu' && fp16 ? 'turbo' : 'small';
-  selected = MODELS.some((m) => m.key === saved) ? saved! : fallback;
+  selected = MODELS.some((m) => m.key === saved) ? saved! : recommended;
 
   modelsBox.innerHTML = '';
   for (const m of MODELS) {
@@ -66,7 +90,9 @@ function renderModels() {
     el.tabIndex = 0;
     el.setAttribute('role', 'radio');
     el.dataset.key = m.key;
-    el.innerHTML = `<span class="label">${m.name}</span><span class="meta">${m.size}</span>`;
+    el.innerHTML =
+      `<span class="label">${m.name}${m.key === recommended ? '<span class="tag">Recomendado</span>' : ''}</span>` +
+      `<span class="meta">${m.size}</span>`;
     const choose = () => {
       selected = m.key;
       localStorage.setItem('modelo', m.key);
@@ -142,53 +168,71 @@ async function deleteModel(id: string) {
 /* ---------- Archivo ---------- */
 
 function setFile(f: File | undefined) {
-  if (!f) return;
+  if (!f || running) return;
   file = f;
-  drop.querySelector<HTMLElement>('.drop-empty')!.hidden = true;
-  drop.querySelector<HTMLElement>('.drop-file')!.hidden = false;
-  $('file-name').textContent = f.name;
-  $('file-meta').textContent = `${formatBytes(f.size)} · toca para cambiarlo`;
+  errorBox.hidden = true;
+  fileNameEl.textContent = f.name;
+  clockEl.textContent = '';
+  setState('ready');
   startBtn.disabled = false;
+  wave.set(null, 0);
+  wave.setLoading(true);
+  audioPromise = openAudio(f);
+}
+
+/** Decodifica el audio y dibuja su forma de onda. */
+async function openAudio(f: File): Promise<Float32Array> {
+  try {
+    const audio = await decodeAudio(f);
+    if (file !== f) return audio;
+    duration = audio.length / 16000;
+    clockEl.textContent = formatTime(duration);
+    wave.setLoading(false);
+    wave.set(computePeaks(audio), duration);
+    return audio;
+  } catch (err) {
+    if (file === f) {
+      wave.setLoading(false);
+      showError(err);
+      clearFile();
+    }
+    throw err;
+  }
 }
 
 function clearFile() {
   file = null;
+  audioPromise = null;
   fileInput.value = '';
-  drop.querySelector<HTMLElement>('.drop-empty')!.hidden = false;
-  drop.querySelector<HTMLElement>('.drop-file')!.hidden = true;
-  startBtn.disabled = true;
+  fileNameEl.textContent = '';
+  clockEl.textContent = '';
+  wave.set(null, 0);
+  setState('empty');
 }
 
 fileInput.addEventListener('change', () => setFile(fileInput.files?.[0]));
-drop.addEventListener('dragover', (e) => {
-  e.preventDefault();
-  drop.classList.add('over');
+for (const ev of ['dragenter', 'dragover'] as const) {
+  document.addEventListener(ev, (e) => {
+    e.preventDefault();
+    if (!running) dropBox.classList.add('over');
+  });
+}
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) dropBox.classList.remove('over');
 });
-drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', (e) => {
+document.addEventListener('drop', (e) => {
   e.preventDefault();
-  drop.classList.remove('over');
+  dropBox.classList.remove('over');
   setFile(e.dataTransfer?.files[0]);
 });
 
 /* ---------- Progreso ---------- */
 
-/**
- * Cambia lo que muestra la tarjeta de progreso. `fraction` en null deja la barra
- * animada sin porcentaje, para las etapas en que no se puede medir el avance.
- */
-function setStage(title: string, detail: string, fraction: number | null) {
+/** Título, detalle y porcentaje del panel mientras trabaja. Sin porcentaje, la onda brilla. */
+function setStage(title: string, detail: string, percent: number | null) {
   workTitle.textContent = title;
   workDetail.textContent = detail;
-  barEl.classList.toggle('indeterminate', fraction == null);
-  if (fraction == null) {
-    barFill.style.width = '';
-    workPercent.textContent = '';
-  } else {
-    const f = Math.max(0, Math.min(1, fraction));
-    barFill.style.width = `${f * 100}%`;
-    workPercent.textContent = `${Math.floor(f * 100)} %`;
-  }
+  workPercent.textContent = percent == null ? '' : `${Math.floor(percent * 100)}%`;
 }
 
 /* ---------- Transcripción ---------- */
@@ -222,37 +266,30 @@ function until<T extends FromWorker['type']>(
 startBtn.addEventListener('click', () => void run());
 
 async function run() {
-  if (!file || running) return;
+  if (!file || !audioPromise || running) return;
   running = true;
   exported = false;
   const model = selected;
   const modelInfo = MODELS.find((m) => m.key === model)!;
 
-  setup.hidden = true;
+  setState('working');
   errorBox.hidden = true;
-  result.hidden = true;
-  newBtn.hidden = true;
-  working.hidden = false;
   closeEditor();
   segments = [];
   segViews.length = 0;
   currentPara = null;
   nowEl = null;
-  focused = null;
   transcriptEl.innerHTML = '';
   statsEl.textContent = '';
-  window.scrollTo({ top: 0 });
 
   try {
-    // 1. Abrir el audio.
-    setStage('Abriendo el audio', file.name, null);
-    const tDecode = performance.now();
-    const audio = await decodeAudio(file);
-    const decodeMs = performance.now() - tDecode;
-    const duration = audio.length / 16000;
+    // 1. El audio ya se empezó a abrir al elegirlo.
+    setStage('Abriendo el audio', '', null);
+    wave.setLoading(true);
+    const audio = await audioPromise;
+    audioPromise = null; // el buffer se entrega al worker y deja de servir aquí
 
     // 2. Descargar y preparar el modelo (solo si cambió).
-    let loadMs = 0;
     if (!worker || loadedModel !== model) {
       worker?.terminate();
       worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -260,7 +297,7 @@ async function run() {
       if (preparing) setStage('Preparando el modelo', 'Puede tardar un minuto', null);
       else setStage('Descargando el modelo', `0 MB de ${modelInfo.size}`, 0);
       send({ type: 'load', model, device, fp16 });
-      const ready = await until('ready', (msg) => {
+      await until('ready', (msg) => {
         if (msg.type !== 'download' || preparing) return;
         if (msg.total > 0 && msg.loaded >= msg.total) {
           preparing = true;
@@ -273,15 +310,14 @@ async function run() {
           );
         }
       });
-      loadMs = ready.loadMs;
       loadedModel = model;
     }
 
-    // 3. Transcribir.
-    setStage('Transcribiendo', `0:00 de ${formatTime(duration)}`, 0);
-    result.hidden = false;
-    setPending(0, '');
+    // 3. Transcribir. La onda se pinta a medida que avanza.
+    wave.setLoading(false);
+    setStage('Transcribiendo', '', 0);
     audioEl.src = URL.createObjectURL(file);
+    setPending(0, '');
     let lastDone = 0;
     let totalWork = 0;
     // El tiempo restante se calcula desde que termina el primer tramo con voz: ese
@@ -291,9 +327,11 @@ async function run() {
       let left = '';
       if (ref && doneWork - ref.work > 20 && totalWork > 0) {
         const rate = (doneWork - ref.work) / ((performance.now() - ref.t) / 1000);
-        left = ` · quedan ${formatMinutes((totalWork - doneWork) / rate)}`;
+        left = `quedan ${formatMinutes((totalWork - doneWork) / rate)}`;
       }
-      setStage('Transcribiendo', `${formatTime(seconds)} de ${formatTime(duration)}${left}`, seconds / duration);
+      setStage('Transcribiendo', left, seconds / duration);
+      wave.setProgress(seconds / duration);
+      clockEl.textContent = `${formatTime(seconds)} / ${formatTime(duration)}`;
     };
     send({ type: 'transcribe', audio }, [audio.buffer]);
     const done = await until('done', (msg) => {
@@ -310,16 +348,15 @@ async function run() {
       }
     });
 
-    working.hidden = true;
     setPending(null, '');
-    newBtn.hidden = false;
+    wave.setProgress(0);
+    clockEl.textContent = `0:00 / ${formatTime(duration)}`;
+    setState('done');
     const words = segments.reduce((n, s) => n + s.words.length, 0);
-    const speed = duration / (done.ms / 1000);
     statsEl.textContent =
-      `${formatTime(duration)} de audio en ${formatTime(done.ms / 1000)} ` +
-      `(${speed.toFixed(1).replace('.', ',')}×) · ${words.toLocaleString('es')} palabras · ` +
+      `${words.toLocaleString('es')} palabras · ${formatTime(done.ms / 1000)} de proceso ` +
+      `(${(duration / (done.ms / 1000)).toFixed(1).replace('.', ',')}× tiempo real) · ` +
       `${modelInfo.name.toLowerCase()} · ${device === 'webgpu' ? 'GPU' : 'CPU'}`;
-    console.info('Tiempos (ms)', { decodeMs, loadMs, transcribeMs: done.ms, duration });
     console.table(
       done.timings.map((t) => ({
         'audio (s)': t.audioS,
@@ -330,21 +367,27 @@ async function run() {
         'ms por token': Math.round((t.totalMs - t.firstStepMs) / Math.max(1, t.tokens - 1)),
       })),
     );
-    updateReview();
   } catch (err) {
     console.error(err);
-    working.hidden = true;
     setPending(null, '');
-    setup.hidden = false;
-    errorBox.hidden = false;
-    $('error-text').textContent = explainError(err);
+    wave.setLoading(false);
+    showError(err);
     worker?.terminate();
     worker = null;
     loadedModel = null;
+    // Para reintentar hay que volver a abrir el audio: el anterior se entregó al worker.
+    const f = file;
+    clearFile();
+    if (f) setFile(f);
   } finally {
     running = false;
     updateReview();
   }
+}
+
+function showError(err: unknown) {
+  errorBox.hidden = false;
+  $('error-text').textContent = explainError(err);
 }
 
 function explainError(err: unknown): string {
@@ -370,12 +413,33 @@ newBtn.addEventListener('click', () => {
   if (!exported && !confirm('¿Empezar otra? Esta transcripción se va a borrar.')) return;
   audioEl.pause();
   closeEditor();
-  result.hidden = true;
-  setup.hidden = false;
+  transcriptEl.innerHTML = '';
+  statsEl.textContent = '';
+  segViews.length = 0;
   clearFile();
   renderModels();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
+
+/* ---------- Reproductor ---------- */
+
+playBtn.addEventListener('click', () => {
+  if (audioEl.paused) void audioEl.play();
+  else audioEl.pause();
+});
+audioEl.addEventListener('play', () => playBtn.classList.add('playing'));
+audioEl.addEventListener('pause', () => playBtn.classList.remove('playing'));
+audioEl.addEventListener('timeupdate', () => {
+  if (document.body.dataset.state !== 'done') return;
+  wave.setPlayhead(audioEl.currentTime);
+  wave.setProgress(audioEl.currentTime / duration);
+  clockEl.textContent = `${formatTime(audioEl.currentTime)} / ${formatTime(duration)}`;
+});
+wave.onSeek = (t) => playFrom(t);
+wave.onMark = (id) => {
+  const w = transcriptEl.querySelector<HTMLElement>(`.w[data-id="${id}"]`);
+  if (w) openEditor(w, false);
+};
 
 /* ---------- Texto ---------- */
 
@@ -384,6 +448,7 @@ interface SegView {
   el: HTMLElement;
 }
 const segViews: SegView[] = [];
+let wordId = 0;
 let currentPara: HTMLElement | null = null;
 let paraStart = 0;
 /** Bajo esta probabilidad, la palabra se marca para revisar. */
@@ -420,6 +485,7 @@ function appendSegments(newSegments: Segment[]) {
       w.className = 'w';
       w.textContent = t.slice(lead.length);
       w.dataset.p = word.p.toFixed(3);
+      w.dataset.id = String(wordId++);
       markWord(w);
       span.append(w);
     });
@@ -526,14 +592,17 @@ function doubts() {
 }
 
 function updateReview() {
-  const n = doubts().length;
-  reviewCount.innerHTML =
-    n === 0
-      ? running
-        ? ''
-        : 'Sin palabras dudosas'
-      : `<span class="swatch">${n}</span> ${n === 1 ? 'palabra dudosa' : 'palabras dudosas'}`;
+  const list = doubts();
+  const n = list.length;
+  reviewCount.innerHTML = n === 0 ? (running ? '' : 'Nada que revisar') : `<b>${n}</b> por revisar`;
   reviewBtn.hidden = n === 0 || running;
+  // Marcas sobre la onda en el momento de cada palabra dudosa.
+  wave.setMarks(
+    list.map((w) => ({
+      id: Number(w.dataset.id),
+      time: Number(w.closest<HTMLElement>('[data-start]')!.dataset.start),
+    })),
+  );
 }
 
 /** La siguiente palabra dudosa después de `from`, dando la vuelta al final. */

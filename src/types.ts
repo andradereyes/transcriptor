@@ -57,5 +57,12 @@ export type FromWorker =
   | { type: 'download'; loaded: number; total: number }
   | { type: 'ready'; loadMs: number }
   | { type: 'progress'; doneSeconds: number; totalSeconds: number; segments: Segment[] }
-  | { type: 'done'; ms: number }
+  /** Avance dentro del tramo actual: hasta dónde llegó el modelo y el texto que lleva. */
+  | { type: 'live'; seconds: number; text: string }
+  | {
+      type: 'done';
+      ms: number;
+      /** Por tramo: segundos de audio, tokens generados, ms hasta el primer token y ms en total. */
+      timings: { audioS: number; tokens: number; firstStepMs: number; totalMs: number }[];
+    }
   | { type: 'error'; message: string };

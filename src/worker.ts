@@ -31,7 +31,11 @@ let tokenInfo: TokenInfo | null = null;
 class ConfidenceCapture extends LogitsProcessor {
   steps: { id: number; p: number }[] = [];
 
-  _call(_inputIds: bigint[][], logits: Tensor): Tensor {
+  constructor(private onStep?: (inputIds: bigint[], chosen: number) => void) {
+    super();
+  }
+
+  _call(inputIds: bigint[][], logits: Tensor): Tensor {
     const data = logits.data as Float32Array;
     let max = -Infinity;
     let arg = 0;
@@ -44,6 +48,7 @@ class ConfidenceCapture extends LogitsProcessor {
     let sum = 0;
     for (let i = 0; i < data.length; i++) sum += Math.exp(data[i] - max);
     this.steps.push({ id: arg, p: 1 / sum });
+    this.onStep?.(inputIds[0], arg);
     return logits;
   }
 }
@@ -65,7 +70,6 @@ class CaptureLast extends LogitsProcessorList {
 async function load(msg: Extract<ToWorker, { type: 'load' }>) {
   const info = MODELS.find((m) => m.key === msg.model)!;
   const t0 = performance.now();
-  post({ type: 'status', text: 'Preparando el modelo…' });
 
   // En WebGPU: encoder en fp16 si la tarjeta lo permite, decoder cuantizado a 4 bits.
   // En CPU (wasm): todo cuantizado a 8 bits.
@@ -105,9 +109,8 @@ async function load(msg: Extract<ToWorker, { type: 'load' }>) {
     decode: (ids) => tok.decode(ids, { skip_special_tokens: true }),
   };
 
-  // Una pasada en silencio para compilar los shaders antes de medir.
-  post({ type: 'status', text: 'Calentando el modelo…' });
-  await transcribeChunk(new Float32Array(SAMPLE_RATE), 0);
+  // Una pasada corta en silencio: la tarjeta gráfica compila sus programas la primera vez.
+  await transcribeChunk(new Float32Array(SAMPLE_RATE), 0, false);
 
   post({ type: 'ready', loadMs: performance.now() - t0 });
 }
@@ -119,10 +122,30 @@ interface ChunkResult {
   hitLimit: boolean;
 }
 
+/** Mediciones por tramo, para entender dónde se va el tiempo. */
+let timings: { audioS: number; tokens: number; firstStepMs: number; totalMs: number }[] = [];
+
 const MAX_NEW_TOKENS = 440; // El decoder admite 448 tokens en total.
 
-async function transcribeChunk(audio: Float32Array, offset: number): Promise<ChunkResult> {
-  const capture = new ConfidenceCapture();
+async function transcribeChunk(audio: Float32Array, offset: number, report = true): Promise<ChunkResult> {
+  const info = tokenInfo!;
+  // Cada vez que el modelo escribe una marca de tiempo sabemos hasta dónde llegó.
+  // Se avisa a la página como mucho cuatro veces por segundo.
+  let seconds = offset;
+  let lastPost = 0;
+  const tStart = performance.now();
+  let firstStepMs = 0;
+  const onStep = (ids: bigint[], chosen: number) => {
+    if (!firstStepMs) firstStepMs = performance.now() - tStart;
+    if (!report) return;
+    if (chosen >= info.timestampBegin) seconds = offset + (chosen - info.timestampBegin) * 0.02;
+    const now = performance.now();
+    if (now - lastPost < 250) return;
+    lastPost = now;
+    const text = info.decode(ids.map(Number).filter((id) => id < info.eos).slice(-60));
+    post({ type: 'live', seconds, text });
+  };
+  const capture = new ConfidenceCapture(onStep);
   const { input_features } = await processor!(audio);
 
   // max_new_tokens evita el bucle interno de Transformers.js que vuelve a generar
@@ -141,12 +164,18 @@ async function transcribeChunk(audio: Float32Array, offset: number): Promise<Chu
   const generated = all.slice(all.length - capture.steps.length);
   const probs = generated.map((id, i) => (capture.steps[i]?.id === id ? capture.steps[i].p : null));
 
-  const info = tokenInfo!;
   const segments = tokensToSegments(generated, probs, offset, info);
   const duration = audio.length / SAMPLE_RATE;
   const lastTs = [...generated].reverse().find((id) => id >= info.timestampBegin);
   const lastTime = lastTs != null ? (lastTs - info.timestampBegin) * 0.02 : 0;
   for (const s of segments) if (Number.isNaN(s.end)) s.end = offset + duration;
+
+  timings.push({
+    audioS: Math.round(duration * 10) / 10,
+    tokens: generated.length,
+    firstStepMs: Math.round(firstStepMs),
+    totalMs: Math.round(performance.now() - tStart),
+  });
 
   return {
     segments,
@@ -157,8 +186,8 @@ async function transcribeChunk(audio: Float32Array, offset: number): Promise<Chu
 
 async function transcribe(audio: Float32Array) {
   const t0 = performance.now();
+  timings = [];
   const totalSeconds = audio.length / SAMPLE_RATE;
-  post({ type: 'status', text: 'Cortando el audio en tramos…' });
   const { chunks, speechLevel } = splitAtPauses(audio);
 
   const queue: Chunk[] = [...chunks];
@@ -195,7 +224,7 @@ async function transcribe(audio: Float32Array) {
     post({ type: 'progress', doneSeconds, totalSeconds, segments });
   }
 
-  post({ type: 'done', ms: performance.now() - t0 });
+  post({ type: 'done', ms: performance.now() - t0, timings });
 }
 
 self.onmessage = async (e: MessageEvent<ToWorker>) => {

@@ -11,7 +11,9 @@ const deviceNote = $<HTMLParagraphElement>('device-note');
 const modelsBox = $<HTMLDivElement>('models');
 const setup = $<HTMLElement>('setup');
 const working = $<HTMLElement>('working');
-const workTitle = $<HTMLElement>('work-title');
+const phasesEl = $<HTMLElement>('phases');
+const barEl = $<HTMLElement>('bar');
+const liveEl = $<HTMLElement>('live');
 const workDetail = $<HTMLElement>('work-detail');
 const barFill = $<HTMLElement>('bar-fill');
 const errorBox = $<HTMLElement>('error');
@@ -19,9 +21,8 @@ const result = $<HTMLElement>('result');
 const audioEl = $<HTMLAudioElement>('audio');
 const transcriptEl = $<HTMLElement>('transcript');
 const statsEl = $<HTMLElement>('stats');
-const thresholdInput = $<HTMLInputElement>('threshold');
-const thresholdValue = $<HTMLOutputElement>('threshold-value');
-const doubtCount = $<HTMLElement>('doubt-count');
+const reviewText = $<HTMLElement>('review-text');
+const newBtn = $<HTMLButtonElement>('new');
 
 let file: File | null = null;
 let device: 'webgpu' | 'wasm' = 'wasm';
@@ -118,12 +119,52 @@ drop.addEventListener('drop', (e) => {
   setFile(e.dataTransfer?.files[0]);
 });
 
+/* ---------- Etapas y barra de progreso ---------- */
+
+type Phase = 'audio' | 'download' | 'prepare' | 'transcribe';
+
+function phaseEl(phase: Phase) {
+  return phasesEl.querySelector<HTMLElement>(`[data-phase="${phase}"]`)!;
+}
+
+function resetPhases() {
+  for (const li of phasesEl.querySelectorAll<HTMLElement>('li')) {
+    li.className = '';
+    li.querySelector('.phase-note')!.textContent = '';
+  }
+}
+
+/** Marca una etapa como activa y todas las anteriores como terminadas. */
+function setPhase(phase: Phase, note = '') {
+  let reached = false;
+  for (const li of phasesEl.querySelectorAll<HTMLElement>('li')) {
+    if (li.dataset.phase === phase) {
+      reached = true;
+      li.className = 'active';
+      li.querySelector('.phase-note')!.textContent = note;
+    } else if (!reached && li.className !== 'skipped') {
+      li.className = 'done';
+    }
+  }
+}
+
+function setPhaseNote(phase: Phase, note: string) {
+  phaseEl(phase).querySelector('.phase-note')!.textContent = note;
+}
+
+/** Barra con avance conocido (0 a 1) o, con null, una barra animada sin porcentaje. */
+function setBar(fraction: number | null) {
+  barEl.classList.toggle('indeterminate', fraction == null);
+  barFill.style.width = fraction == null ? '' : `${Math.max(0, Math.min(1, fraction)) * 100}%`;
+}
+
 /* ---------- Transcripción ---------- */
 
 let worker: Worker | null = null;
 let loadedModel: ModelKey | null = null;
 let segments: Segment[] = [];
 let running = false;
+let exported = false;
 
 function send(msg: ToWorker, transfer: Transferable[] = []) {
   worker!.postMessage(msg, transfer);
@@ -145,95 +186,132 @@ function until<T extends FromWorker['type']>(
   });
 }
 
-function setBar(fraction: number) {
-  barFill.style.width = `${Math.max(0, Math.min(1, fraction)) * 100}%`;
-}
-
 startBtn.addEventListener('click', () => void run());
 
 async function run() {
   if (!file || running) return;
   running = true;
+  exported = false;
   const model = selectedModel();
   const modelInfo = MODELS.find((m) => m.key === model)!;
 
   setup.hidden = true;
   errorBox.hidden = true;
   result.hidden = true;
+  newBtn.hidden = true;
   working.hidden = false;
+  liveEl.hidden = true;
   segments = [];
   segViews.length = 0;
   currentPara = null;
   nowEl = null;
   focused = null;
   transcriptEl.innerHTML = '';
+  statsEl.textContent = '';
+  resetPhases();
+  window.scrollTo({ top: 0 });
 
   try {
-    // 1. Decodificar el audio.
-    workTitle.textContent = 'Leyendo el audio…';
+    // 1. Leer el audio.
+    setPhase('audio');
+    setBar(null);
     workDetail.textContent = 'Un archivo de una hora puede tardar unos segundos.';
-    setBar(0);
     const tDecode = performance.now();
     const audio = await decodeAudio(file);
     const decodeMs = performance.now() - tDecode;
     const duration = audio.length / 16000;
+    setPhaseNote('audio', formatTime(duration));
 
-    // 2. Cargar el modelo (solo si cambió).
+    // 2 y 3. Descargar y preparar el modelo (solo si cambió).
     let loadMs = 0;
     if (!worker || loadedModel !== model) {
       worker?.terminate();
       worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-      workTitle.textContent = `Cargando el modelo ${modelInfo.name.toLowerCase()}…`;
-      workDetail.textContent = '';
+      const cached = await isCached(modelInfo.id);
+      if (cached) {
+        phaseEl('download').className = 'skipped';
+        setPhase('prepare');
+        phaseEl('download').querySelector('.phase-note')!.textContent = 'ya estaba descargado';
+        enterPrepare();
+      } else {
+        setPhase('download', modelInfo.size);
+        setBar(0);
+        workDetail.textContent = 'Esto pasa solo la primera vez. Después el modelo queda guardado en el navegador.';
+      }
       send({ type: 'load', model, device, fp16 });
+      let preparing = cached;
       const ready = await until('ready', (msg) => {
-        if (msg.type === 'download') {
-          setBar(msg.total ? msg.loaded / msg.total : 0);
-          workDetail.textContent = `Descargando ${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}. Esto pasa solo la primera vez.`;
-        } else if (msg.type === 'status') {
-          workDetail.textContent = msg.text;
+        if (msg.type !== 'download' || preparing) return;
+        setBar(msg.total ? msg.loaded / msg.total : 0);
+        setPhaseNote('download', `${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}`);
+        if (msg.total > 0 && msg.loaded >= msg.total) {
+          preparing = true;
+          setPhase('prepare');
+          enterPrepare();
         }
       });
       loadMs = ready.loadMs;
       loadedModel = model;
+    } else {
+      phaseEl('download').className = 'skipped';
+      phaseEl('prepare').className = 'skipped';
     }
 
-    // 3. Transcribir.
-    workTitle.textContent = 'Transcribiendo…';
-    workDetail.textContent = '';
+    // 4. Transcribir.
+    setPhase('transcribe', `0:00 de ${formatTime(duration)}`);
     setBar(0);
+    workDetail.textContent = 'El texto va apareciendo abajo a medida que avanza.';
     result.hidden = false;
     audioEl.src = URL.createObjectURL(file);
     const tStart = performance.now();
+    let lastDone = 0;
+    const showProgress = (seconds: number) => {
+      setBar(seconds / duration);
+      const elapsed = (performance.now() - tStart) / 1000;
+      const left = lastDone > 20 ? ((duration - lastDone) * elapsed) / lastDone : null;
+      setPhaseNote(
+        'transcribe',
+        `${formatTime(seconds)} de ${formatTime(duration)}` + (left != null ? ` · quedan unos ${formatMinutes(left)}` : ''),
+      );
+    };
     send({ type: 'transcribe', audio }, [audio.buffer]);
     const done = await until('done', (msg) => {
       if (msg.type === 'progress') {
         appendSegments(msg.segments);
-        setBar(msg.doneSeconds / msg.totalSeconds);
-        const elapsed = (performance.now() - tStart) / 1000;
-        const rate = msg.doneSeconds / Math.max(elapsed, 0.001);
-        const left = (msg.totalSeconds - msg.doneSeconds) / Math.max(rate, 0.001);
-        workDetail.textContent =
-          `${formatTime(msg.doneSeconds)} de ${formatTime(msg.totalSeconds)} · ` +
-          (msg.doneSeconds > 30 ? `quedan unos ${formatMinutes(left)}` : 'calculando el tiempo restante…');
-      } else if (msg.type === 'status') {
-        workDetail.textContent = msg.text;
+        lastDone = msg.doneSeconds;
+        showProgress(msg.doneSeconds);
+        liveEl.hidden = true;
+      } else if (msg.type === 'live') {
+        showProgress(Math.max(lastDone, msg.seconds));
+        liveEl.hidden = !msg.text.trim();
+        liveEl.textContent = '…' + msg.text.trim().slice(-140);
       }
     });
 
     working.hidden = true;
+    newBtn.hidden = false;
     const words = segments.reduce((n, s) => n + s.words.length, 0);
+    const speed = duration / (done.ms / 1000);
     statsEl.textContent =
-      `Audio de ${formatTime(duration)} · transcrito en ${formatTime(done.ms / 1000)} ` +
-      `(${(duration / (done.ms / 1000)).toFixed(1).replace('.', ',')}× tiempo real) · ` +
-      `${words.toLocaleString('es')} palabras · modelo ${modelInfo.name.toLowerCase()} en ` +
-      `${device === 'webgpu' ? 'tarjeta gráfica' : 'procesador'}` +
-      (loadMs ? ` · carga del modelo ${formatTime(loadMs / 1000)}` : '') +
-      ` · lectura del audio ${formatTime(decodeMs / 1000)}`;
+      `${formatTime(duration)} de audio transcritos en ${formatTime(done.ms / 1000)} ` +
+      `(${speed.toFixed(1).replace('.', ',')}× tiempo real) · ${words.toLocaleString('es')} palabras · ` +
+      `modelo ${modelInfo.name.toLowerCase()} en ${device === 'webgpu' ? 'tarjeta gráfica' : 'procesador'}` +
+      (loadMs ? ` · preparación ${formatTime(loadMs / 1000)}` : '');
     console.info('Tiempos (ms)', { decodeMs, loadMs, transcribeMs: done.ms, duration });
+    console.table(
+      done.timings.map((t) => ({
+        'audio (s)': t.audioS,
+        tokens: t.tokens,
+        'primer token (ms)': t.firstStepMs,
+        'total (ms)': t.totalMs,
+        'ms por token': Math.round((t.totalMs - t.firstStepMs) / Math.max(1, t.tokens - 1)),
+      })),
+    );
+    updateReview();
   } catch (err) {
     console.error(err);
     working.hidden = true;
+    setup.hidden = false;
     errorBox.hidden = false;
     $('error-text').textContent = explainError(err);
     worker?.terminate();
@@ -241,8 +319,14 @@ async function run() {
     loadedModel = null;
   } finally {
     running = false;
-    setup.hidden = false;
   }
+}
+
+function enterPrepare() {
+  setBar(null);
+  workDetail.textContent =
+    'El modelo se está cargando en la tarjeta gráfica. Puede tardar uno o dos minutos y el ' +
+    'computador puede ponerse lento mientras tanto. Es normal.';
 }
 
 function explainError(err: unknown): string {
@@ -263,6 +347,23 @@ window.addEventListener('beforeunload', (e) => {
   if (running) e.preventDefault();
 });
 
+/* Empezar otra transcripción. */
+newBtn.addEventListener('click', () => {
+  if (!exported && !confirm('La transcripción actual se va a borrar. ¿Seguro? Puedes copiarla o descargarla antes.')) {
+    return;
+  }
+  audioEl.pause();
+  result.hidden = true;
+  setup.hidden = false;
+  file = null;
+  fileInput.value = '';
+  drop.classList.remove('has-file');
+  drop.querySelector<HTMLElement>('.drop-empty')!.hidden = false;
+  drop.querySelector<HTMLElement>('.drop-file')!.hidden = true;
+  startBtn.disabled = true;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+
 /* ---------- Texto ---------- */
 
 interface SegView {
@@ -272,9 +373,9 @@ interface SegView {
 const segViews: SegView[] = [];
 let currentPara: HTMLElement | null = null;
 let paraStart = 0;
+let threshold = 0.5;
 
 function appendSegments(newSegments: Segment[]) {
-  const threshold = Number(thresholdInput.value) / 100;
   for (const seg of newSegments) {
     const prev = segments.at(-1);
     segments.push(seg);
@@ -297,7 +398,7 @@ function appendSegments(newSegments: Segment[]) {
     span.dataset.start = String(seg.start);
     seg.words.forEach((word, i) => {
       let t = word.text;
-      // Primer palabra del párrafo sin espacio inicial.
+      // La primera palabra del párrafo va sin espacio inicial.
       if (i === 0 && text.childNodes.length === 0) t = t.trimStart();
       const lead = t.match(/^\s+/)?.[0] ?? '';
       if (lead) span.append(lead);
@@ -305,16 +406,20 @@ function appendSegments(newSegments: Segment[]) {
       w.className = 'w';
       w.textContent = t.slice(lead.length);
       w.dataset.p = word.p.toFixed(3);
-      if (word.p < threshold) {
-        w.classList.add('doubt');
-        w.title = `Confianza ${Math.round(word.p * 100)} %`;
-      }
+      markWord(w);
       span.append(w);
     });
     text.append(span);
     segViews.push({ seg, el: span });
   }
-  updateDoubtCount();
+  updateReview();
+}
+
+function markWord(w: HTMLElement) {
+  const p = Number(w.dataset.p);
+  const doubt = p < threshold;
+  w.classList.toggle('doubt', doubt);
+  w.title = doubt ? `El modelo no estaba seguro de esta palabra (${Math.round(p * 100)} %)` : '';
 }
 
 function newParagraph(start: number): HTMLElement {
@@ -324,6 +429,7 @@ function newParagraph(start: number): HTMLElement {
   ts.className = 'ts';
   ts.textContent = formatTime(start);
   ts.dataset.start = String(start);
+  ts.title = 'Escuchar desde aquí';
   const body = document.createElement('div');
   body.className = 'para-text';
   body.append(document.createElement('p'));
@@ -337,6 +443,7 @@ transcriptEl.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
   const holder = target.closest<HTMLElement>('[data-start]');
   if (!holder) return;
+  if (target.classList.contains('w')) focusWord(target, false);
   playFrom(Number(holder.dataset.start));
 });
 
@@ -367,39 +474,71 @@ audioEl.addEventListener('timeupdate', () => {
   }
 });
 
-/* Umbral de palabras dudosas. */
-thresholdInput.addEventListener('input', () => {
-  const threshold = Number(thresholdInput.value) / 100;
-  thresholdValue.textContent = `${thresholdInput.value} %`;
-  for (const w of transcriptEl.querySelectorAll<HTMLElement>('.w')) {
-    const p = Number(w.dataset.p);
-    const doubt = p < threshold;
-    w.classList.toggle('doubt', doubt);
-    w.title = doubt ? `Confianza ${Math.round(p * 100)} %` : '';
-  }
-  updateDoubtCount();
-});
+/* ---------- Revisión de palabras dudosas ---------- */
 
-function updateDoubtCount() {
-  const n = transcriptEl.querySelectorAll('.w.doubt').length;
-  doubtCount.textContent = n === 1 ? '1 palabra dudosa' : `${n.toLocaleString('es')} palabras dudosas`;
+let focused: HTMLElement | null = null;
+
+function doubts() {
+  return [...transcriptEl.querySelectorAll<HTMLElement>('.w.doubt')];
 }
 
-/* Ir a la siguiente palabra dudosa. */
-let focused: HTMLElement | null = null;
-$('next-doubt').addEventListener('click', () => {
-  const doubts = [...transcriptEl.querySelectorAll<HTMLElement>('.w.doubt')];
-  if (doubts.length === 0) return;
-  const idx = focused ? doubts.indexOf(focused) : -1;
-  const next = doubts[(idx + 1) % doubts.length];
-  focused?.classList.remove('focus');
-  next.classList.add('focus');
-  focused = next;
-  next.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  playFrom(Number(next.closest<HTMLElement>('[data-start]')!.dataset.start));
-});
+function updateReview() {
+  const list = doubts();
+  const n = list.length;
+  const pos = focused ? list.indexOf(focused) : -1;
+  if (running) {
+    reviewText.textContent =
+      n === 0 ? 'Transcribiendo…' : `Transcribiendo… Por ahora hay ${n === 1 ? '1 palabra' : `${n} palabras`} para revisar.`;
+  } else if (n === 0) {
+    reviewText.textContent =
+      'El modelo estuvo seguro de todas las palabras. Igual puedes hacer clic en cualquier palabra para escuchar ese momento.';
+  } else {
+    reviewText.innerHTML =
+      `<strong>${n === 1 ? '1 palabra' : `${n} palabras`} para revisar.</strong> ` +
+      'Están subrayadas porque el modelo no estaba seguro de haberlas oído bien. ' +
+      (pos >= 0 ? `Vas en la ${pos + 1} de ${n}.` : 'Usa «Siguiente» para escucharlas una por una.');
+  }
+  $<HTMLButtonElement>('next-doubt').disabled = n === 0;
+  $<HTMLButtonElement>('prev-doubt').disabled = n === 0;
+}
 
-/* Copiar y descargar. */
+function focusWord(w: HTMLElement, scroll = true) {
+  focused?.classList.remove('focus');
+  w.classList.add('focus');
+  focused = w;
+  if (scroll) w.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  updateReview();
+}
+
+function step(dir: 1 | -1) {
+  const list = doubts();
+  if (list.length === 0) return;
+  let idx = focused ? list.indexOf(focused) : -1;
+  if (idx === -1 && dir === -1) idx = 0;
+  const next = list[(idx + dir + list.length) % list.length];
+  focusWord(next);
+  playFrom(Number(next.closest<HTMLElement>('[data-start]')!.dataset.start));
+}
+
+$('next-doubt').addEventListener('click', () => step(1));
+$('prev-doubt').addEventListener('click', () => step(-1));
+
+/* Cuántas palabras marcar. */
+for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-threshold]')) {
+  btn.addEventListener('click', () => {
+    threshold = Number(btn.dataset.threshold);
+    for (const b of document.querySelectorAll('[data-threshold]')) b.classList.toggle('on', b === btn);
+    for (const w of transcriptEl.querySelectorAll<HTMLElement>('.w')) markWord(w);
+    if (focused && !focused.classList.contains('doubt')) {
+      focused.classList.remove('focus');
+      focused = null;
+    }
+    updateReview();
+  });
+}
+
+/* ---------- Copiar y descargar ---------- */
+
 function plainText(withTimes: boolean): string {
   return [...transcriptEl.querySelectorAll<HTMLElement>('.para')]
     .map((p) => {
@@ -412,6 +551,7 @@ function plainText(withTimes: boolean): string {
 $('copy').addEventListener('click', async (e) => {
   const btn = e.currentTarget as HTMLButtonElement;
   await navigator.clipboard.writeText(plainText(false));
+  exported = true;
   btn.textContent = 'Copiado';
   setTimeout(() => (btn.textContent = 'Copiar texto'), 1500);
 });
@@ -423,6 +563,7 @@ $('download').addEventListener('click', () => {
   a.download = (file?.name.replace(/\.[^.]+$/, '') ?? 'transcripcion') + '.txt';
   a.click();
   URL.revokeObjectURL(a.href);
+  exported = true;
 });
 
 /* ---------- Formato ---------- */

@@ -1,5 +1,6 @@
 /**
- * Forma de onda del audio dibujada en un canvas.
+ * Forma de onda del audio dibujada en un canvas. Sin animaciones: el fondo animado
+ * del panel está en bg.ts y se ve solo mientras no se muestra la onda.
  * - Antes de transcribir: arrastrar sobre ella elige un tramo.
  * - Mientras transcribe y al terminar: clic para escuchar desde ahí, acercar (zoom) y mover.
  * Bajo la onda hay una franja con las palabras dudosas.
@@ -41,28 +42,12 @@ export interface Mark {
   id: number;
 }
 
-/**
- * Animaciones:
- * - 'ribbons': cintas de luz translúcidas que ondulan lento (sin archivo o abriéndolo).
- * - 'swell': la onda real con las cintas pasando detrás (preparando el modelo).
- */
-export type Motion = 'ribbons' | 'swell' | null;
-
 /** Qué hace el mouse o el dedo sobre la onda. */
 export type Mode = 'none' | 'select' | 'play';
 
 const LANE = 10; // alto de la franja de palabras dudosas
 const MIN_SPAN = 4; // segundos visibles con el máximo acercamiento
 const MIN_SELECTION = 2; // segundos mínimos de un tramo elegido
-
-/**
- * Cintas de fondo. Cada una es una franja ancha y translúcida con varias líneas finas
- * que la siguen con un pequeño desfase, todas ondulando lento.
- */
-const RIBBONS = [
-  { y: 0.5, a: 0.2, k: 1.3, w: 0.18, thick: 0.34, phase: 0.0, alpha: 0.16, lines: 5, color: '--ribbon-1' },
-  { y: 0.52, a: 0.24, k: 0.9, w: -0.13, thick: 0.22, phase: 2.1, alpha: 0.22, lines: 3, color: '--ribbon-2' },
-];
 
 export class Waveform {
   private ctx: CanvasRenderingContext2D;
@@ -73,10 +58,6 @@ export class Waveform {
   private playhead: number | null = null;
   private marks: Mark[] = [];
   private selection: { start: number; end: number } | null = null;
-  private motion: Motion = null;
-  private raf = 0;
-  private t = 0;
-  private reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   /** Parte visible, en segundos. */
   private view = { start: 0, end: 0 };
   private pointers = new Map<number, { x: number; startX: number }>();
@@ -137,23 +118,14 @@ export class Waveform {
     this.draw();
   }
 
-  setMarks(marks: Mark[]) {
-    this.marks = marks;
+  /** Vuelve a dibujar (por ejemplo, al cambiar el tema o el color). */
+  redraw() {
     this.draw();
   }
 
-  setMotion(motion: Motion) {
-    if (motion === this.motion) return;
-    this.motion = motion;
-    cancelAnimationFrame(this.raf);
-    if (motion) {
-      const tick = (t: number) => {
-        this.t = t / 1000;
-        this.draw();
-        this.raf = requestAnimationFrame(tick);
-      };
-      this.raf = requestAnimationFrame(tick);
-    } else this.draw();
+  setMarks(marks: Mark[]) {
+    this.marks = marks;
+    this.draw();
   }
 
   /* ---------- Acercar y mover ---------- */
@@ -273,11 +245,12 @@ export class Waveform {
       // Pellizco en el trackpad o Ctrl + rueda: acercar o alejar donde está el mouse.
       e.preventDefault();
       this.zoom(Math.exp(-e.deltaY * 0.01), this.timeAt(e.clientX));
-    } else if (this.zoomed && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      // Desplazamiento horizontal: mover la vista.
+    } else if (this.zoomed && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))) {
+      // Shift + rueda, o desplazamiento horizontal del trackpad: mover la vista.
       e.preventDefault();
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       const r = this.canvas.getBoundingClientRect();
-      this.setView(this.view.start + (e.deltaX / r.width) * this.span, this.span);
+      this.setView(this.view.start + (delta / r.width) * this.span, this.span);
     }
   }
 
@@ -285,70 +258,6 @@ export class Waveform {
 
   private color(name: string) {
     return getComputedStyle(this.canvas).getPropertyValue(name).trim();
-  }
-
-  /**
-   * Cintas de luz: cada una es la franja entre dos curvas que ondulan lento, con un
-   * degradado translúcido y una línea más clara en el borde de arriba.
-   */
-  private drawRibbons(w: number, h: number, strength: number) {
-    const { ctx } = this;
-    const t = this.t * (this.reduced ? 0.2 : 1);
-    const step = 5;
-    // Las cintas se desvanecen hacia los bordes izquierdo y derecho.
-    const fade = ctx.createLinearGradient(0, 0, w, 0);
-    fade.addColorStop(0, 'rgba(0,0,0,0)');
-    fade.addColorStop(0.15, 'rgba(0,0,0,1)');
-    fade.addColorStop(0.85, 'rgba(0,0,0,1)');
-    fade.addColorStop(1, 'rgba(0,0,0,0)');
-
-    const curve = (r: (typeof RIBBONS)[number], u: number, shift: number) =>
-      r.y +
-      Math.sin(u * Math.PI * r.k + t * r.w + r.phase + shift) * r.a +
-      Math.sin(u * Math.PI * r.k * 2.1 - t * r.w * 1.6 + r.phase * 1.3 + shift * 0.5) * r.a * 0.3;
-
-    for (const r of RIBBONS) {
-      const col = this.color(r.color);
-      // Franja ancha: entre dos curvas, con degradado vertical.
-      const top: number[] = [];
-      const bottom: number[] = [];
-      for (let x = 0; x <= w + step; x += step) {
-        const u = x / w;
-        const c = curve(r, u, 0);
-        const thick = r.thick * (0.55 + 0.45 * Math.sin(u * Math.PI * 1.4 + t * 0.12 + r.phase));
-        top.push(h * (c - thick / 2));
-        bottom.push(h * (c + thick / 2));
-      }
-      ctx.save();
-      ctx.globalAlpha = r.alpha * strength;
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      top.forEach((y, i) => (i ? ctx.lineTo(i * step, y) : ctx.moveTo(0, y)));
-      for (let i = bottom.length - 1; i >= 0; i--) ctx.lineTo(i * step, bottom[i]);
-      ctx.closePath();
-      ctx.fill();
-      // Líneas finas que siguen la franja con un pequeño desfase.
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1;
-      for (let l = 0; l < r.lines; l++) {
-        const shift = (l - (r.lines - 1) / 2) * 0.22;
-        ctx.globalAlpha = (0.55 - Math.abs(shift) * 0.6) * strength;
-        ctx.beginPath();
-        for (let x = 0; x <= w + step; x += step) {
-          const y = h * curve(r, x / w, shift);
-          if (x) ctx.lineTo(x, y);
-          else ctx.moveTo(x, y);
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-    // Aplicar el desvanecido de los bordes a todo lo dibujado.
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.fillStyle = fade;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
   }
 
   /** Volumen medio entre dos instantes, usando los valores guardados. */
@@ -379,15 +288,7 @@ export class Waveform {
     ctx.clearRect(0, 0, w, h);
 
     const waveH = h - LANE - 6;
-    if (this.motion === 'ribbons' || !this.peaks) {
-      if (this.motion) this.drawRibbons(w, waveH, 1);
-      else {
-        ctx.fillStyle = this.color('--wave-idle');
-        ctx.fillRect(0, waveH / 2 - 0.75, w, 1.5);
-      }
-      return;
-    }
-    if (this.motion === 'swell') this.drawRibbons(w, waveH, 0.8);
+    if (!this.peaks) return;
 
     const mid = waveH / 2;
     const bar = 2;

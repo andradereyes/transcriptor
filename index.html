@@ -13,8 +13,16 @@
     <main class="wrap">
       <!-- Panel principal: la forma de onda del audio -->
       <section class="stage" id="stage">
+        <canvas class="stage-bg" id="stage-bg" aria-hidden="true"></canvas>
         <div class="stage-top">
-          <img class="logo" src="/favicon.svg" alt="Transcriptor" width="26" height="26" />
+          <svg class="logo" viewBox="0 0 32 32" role="img" aria-label="Transcriptor">
+            <rect width="32" height="32" rx="7" />
+            <g stroke-width="2.4" stroke-linecap="round">
+              <line x1="8" y1="13" x2="8" y2="19" /><line x1="12.5" y1="9" x2="12.5" y2="23" />
+              <line x1="17" y1="12" x2="17" y2="20" /><line x1="21.5" y1="14.5" x2="24" y2="14.5" />
+              <line x1="21.5" y1="18.5" x2="24" y2="18.5" />
+            </g>
+          </svg>
           <label class="file-name" id="file-name" for="file" title="Cambiar audio"></label>
           <span class="zoom" id="zoom">
             <span class="zoom-range" id="zoom-range"></span>
@@ -26,6 +34,19 @@
             </button>
           </span>
           <span class="clock" id="clock"></span>
+          <button class="settings-btn" id="settings-btn" title="Apariencia" aria-label="Apariencia" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3a2 2 0 0 1 1.5-3.3H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3Zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg>
+          </button>
+          <div class="settings" id="settings" hidden>
+            <p class="set-label">Tema</p>
+            <div class="seg-control" id="theme-opts" role="radiogroup" aria-label="Tema">
+              <button data-theme-opt="auto">Automático</button>
+              <button data-theme-opt="light">Claro</button>
+              <button data-theme-opt="dark">Oscuro</button>
+            </div>
+            <p class="set-label">Color</p>
+            <div class="swatches" id="swatches" role="radiogroup" aria-label="Color"></div>
+          </div>
         </div>
 
         <div class="wave-box" id="drop">

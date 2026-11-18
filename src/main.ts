@@ -3,7 +3,8 @@ import '@fontsource-variable/figtree';
 import './style.css';
 import { decodeAudio, readFile, toWav } from './audio';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
-import { Waveform, computePeaks, type Motion } from './wave';
+import { StageBackground } from './bg';
+import { Waveform, computePeaks } from './wave';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -35,23 +36,38 @@ const popAll = $<HTMLInputElement>('pop-all');
 const popAllText = $<HTMLElement>('pop-all-text');
 
 const wave = new Waveform($<HTMLCanvasElement>('wave'));
+const stageBg = new StageBackground($<HTMLCanvasElement>('stage-bg'));
+
+/**
+ * Cambia la página con una transición suave cuando el navegador lo permite (el panel
+ * se desliza a su nueva posición). Sin soporte, o con «reducir movimiento», cambia directo.
+ */
+function transition(change: () => void) {
+  type VT = { ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void> };
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => VT };
+  if (doc.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const vt = doc.startViewTransition(change);
+    // Si empieza otra transición antes de terminar, esta se salta: no es un error.
+    const ignore = () => {};
+    vt.ready.catch(ignore);
+    vt.finished.catch(ignore);
+    vt.updateCallbackDone.catch(ignore);
+  } else change();
+}
 
 /* ---------- Estado de la página ---------- */
 
 type State = 'empty' | 'opening' | 'ready' | 'preparing' | 'working' | 'done';
 
 function setState(state: State) {
-  document.body.dataset.state = state;
+  if (document.body.dataset.state !== state) {
+    transition(() => {
+      document.body.dataset.state = state;
+    });
+  }
   wave.mode = state === 'ready' ? 'select' : state === 'working' || state === 'done' ? 'play' : 'none';
-  const motion: Record<State, Motion> = {
-    empty: 'ribbons',
-    opening: 'ribbons',
-    ready: null,
-    preparing: 'swell',
-    working: null,
-    done: null,
-  };
-  wave.setMotion(motion[state]);
+  // El fondo animado se ve mientras no hay onda que mostrar.
+  stageBg.setActive(state === 'empty' || state === 'opening' || state === 'preparing');
 }
 
 function state(): State {
@@ -126,7 +142,7 @@ function renderModels() {
     el.dataset.key = m.key;
     el.innerHTML =
       `<span class="label">${m.name}${m.key === recommended ? '<span class="tag">Recomendado</span>' : ''}</span>` +
-      `<span class="meta">${m.size}</span>`;
+      `<span class="meta">${m.hint}</span>`;
     const choose = () => {
       selected = m.key;
       localStorage.setItem('modelo', m.key);
@@ -140,28 +156,28 @@ function renderModels() {
       }
     });
     modelsBox.append(el);
-    void refreshModelMeta(el, m.id, m.size);
+    void refreshModelMeta(el, m.id, m.hint);
   }
   updateModels();
 }
 
 /** Muestra el tamaño del modelo o, si ya está descargado, «Descargado · Borrar». */
-async function refreshModelMeta(el: HTMLElement, id: string, size: string) {
+async function refreshModelMeta(el: HTMLElement, id: string, hint: string) {
   const meta = el.querySelector<HTMLElement>('.meta')!;
   if (!(await isCached(id))) {
-    meta.textContent = size;
+    meta.textContent = hint;
     return;
   }
   meta.textContent = 'Descargado';
   const del = document.createElement('button');
   del.className = 'del';
   del.textContent = 'Borrar';
-  del.title = `Libera ${size}`;
+  del.title = 'Borrar el modelo descargado';
   del.addEventListener('click', async (e) => {
     e.stopPropagation();
-    if (!confirm(`¿Borrar este modelo? Libera ${size}. Se vuelve a descargar si lo usas otra vez.`)) return;
+    if (!confirm('¿Borrar este modelo? Se vuelve a descargar si lo usas otra vez.')) return;
     await deleteModel(id);
-    await refreshModelMeta(el, id, size);
+    await refreshModelMeta(el, id, hint);
   });
   meta.append(del);
 }
@@ -352,7 +368,7 @@ async function prepareModel(model: ModelKey) {
   worker?.terminate();
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const cached = await isCached(modelInfo.id);
-  const step1 = cached ? 'Leyendo el modelo guardado' : `Descargando el modelo (${modelInfo.size})`;
+  const step1 = cached ? 'Leyendo el modelo guardado' : 'Descargando el modelo';
   const where = device === 'webgpu' ? 'en la tarjeta gráfica' : 'en memoria';
   setStage('Preparando el modelo', `1 de 3 · ${step1}`, 0);
   send({ type: 'load', model, device, fp16 });
@@ -631,7 +647,13 @@ function resetText() {
   rules.length = 0;
   transcriptEl.innerHTML = '';
   statsEl.textContent = '';
-  document.body.classList.remove('has-text');
+  setHasText(false);
+}
+
+/** Con texto, el panel sube desde el centro de la pantalla a la parte de arriba. */
+function setHasText(on: boolean) {
+  if (document.body.classList.contains('has-text') === on) return;
+  transition(() => document.body.classList.toggle('has-text', on));
 }
 
 function appendSegments(newSegments: Segment[]) {
@@ -673,7 +695,7 @@ function appendSegments(newSegments: Segment[]) {
     segViews.push({ seg, el: span });
     applyRules([...span.querySelectorAll<HTMLElement>('.w')]);
   }
-  if (segments.length) document.body.classList.add('has-text');
+  if (segments.length) setHasText(true);
   updateReview();
 }
 
@@ -720,7 +742,7 @@ function setPending(start: number | null, text: string) {
     p.innerHTML = '<i></i><i></i><i></i>';
   }
   transcriptEl.append(pendingEl); // siempre al final
-  document.body.classList.add('has-text');
+  setHasText(true);
 }
 
 /* Clic en una palabra: escucharla y corregirla. Clic en la hora: escuchar desde ahí. */
@@ -1045,6 +1067,98 @@ $('download').addEventListener('click', () => {
   exported = true;
 });
 
+/* ---------- Apariencia: tema y color ---------- */
+
+type Theme = 'auto' | 'light' | 'dark';
+
+/** Colores para elegir. El primero es el de siempre. */
+const ACCENTS = [
+  { name: 'Coral', hex: '#ff6b57' },
+  { name: 'Naranja', hex: '#ff7a1a' },
+  { name: 'Ámbar', hex: '#f2a900' },
+  { name: 'Verde', hex: '#22a355' },
+  { name: 'Turquesa', hex: '#0fb5ae' },
+  { name: 'Celeste', hex: '#1aa3e8' },
+  { name: 'Morado', hex: '#7c4dff' },
+  { name: 'Rosa', hex: '#ec4899' },
+];
+
+const settingsBtn = $<HTMLButtonElement>('settings-btn');
+const settingsBox = $<HTMLElement>('settings');
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+
+/** Luminancia relativa de un color (0 negro, 1 blanco), para elegir texto claro u oscuro sobre él. */
+function luminance(hex: string) {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+
+function applyAppearance() {
+  const theme = (localStorage.getItem('tema') as Theme) || 'auto';
+  const accent = localStorage.getItem('acento') || ACCENTS[0].hex;
+  document.documentElement.dataset.theme = theme;
+  const root = document.documentElement.style;
+  root.setProperty('--accent', accent);
+  // Texto sobre el color: oscuro o blanco, el que se lea mejor.
+  const l = luminance(accent);
+  const dark = '#1b1420';
+  const useDark = (l + 0.05) / (luminance(dark) + 0.05) > 1.05 / (l + 0.05);
+  root.setProperty('--accent-ink', useDark ? dark : '#ffffff');
+
+  stageBg.accent = accent;
+  stageBg.dark = theme === 'dark' || (theme === 'auto' && darkQuery.matches);
+  stageBg.draw();
+  // La onda lee sus colores de CSS: redibujarla.
+  wave.redraw();
+
+  for (const b of document.querySelectorAll<HTMLElement>('[data-theme-opt]')) {
+    b.classList.toggle('on', b.dataset.themeOpt === theme);
+  }
+  for (const b of document.querySelectorAll<HTMLElement>('.swatch')) {
+    b.classList.toggle('on', b.dataset.accent === accent);
+  }
+}
+
+for (const a of ACCENTS) {
+  const b = document.createElement('button');
+  b.className = 'swatch';
+  b.dataset.accent = a.hex;
+  b.title = a.name;
+  b.setAttribute('aria-label', a.name);
+  b.style.background = a.hex;
+  b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9.5 16.2 5.3 12a1 1 0 1 0-1.4 1.4l4.9 4.9a1 1 0 0 0 1.4 0L20.1 8.4A1 1 0 1 0 18.7 7l-9.2 9.2Z"/></svg>';
+  b.style.color = luminance(a.hex) > 0.4 ? '#1b1420' : '#ffffff';
+  b.addEventListener('click', () => {
+    localStorage.setItem('acento', a.hex);
+    applyAppearance();
+  });
+  $('swatches').append(b);
+}
+for (const b of document.querySelectorAll<HTMLElement>('[data-theme-opt]')) {
+  b.addEventListener('click', () => {
+    localStorage.setItem('tema', b.dataset.themeOpt!);
+    transition(applyAppearance);
+  });
+}
+darkQuery.addEventListener('change', applyAppearance);
+
+function toggleSettings(open = settingsBox.hidden) {
+  settingsBox.hidden = !open;
+  settingsBtn.setAttribute('aria-expanded', String(open));
+}
+settingsBtn.addEventListener('click', () => toggleSettings());
+document.addEventListener('pointerdown', (e) => {
+  const t = e.target as Node;
+  if (!settingsBox.hidden && !settingsBox.contains(t) && !settingsBtn.contains(t)) toggleSettings(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') toggleSettings(false);
+});
+
 /* ---------- Formato ---------- */
 
 function formatTime(s: number): string {
@@ -1068,5 +1182,6 @@ function formatBytes(b: number): string {
 
 /* ---------- Inicio ---------- */
 
+applyAppearance();
 setState('empty');
 void detectDevice().then(renderModels);

@@ -18,7 +18,7 @@
   --stage-muted: #6d6871;
   --stage-line: #e3ded5;
   --stage-shadow: 0 18px 40px -26px rgb(30 20 40 / .35);
-  --wave-idle: rgb(30 27 34 / .2);
+  --wave-idle: rgb(30 27 34 / .34);
   --wave-done: var(--accent);
   --playhead: #1e1b22;
   --wave-selected: #1e1b22;
@@ -42,7 +42,7 @@
   --stage-muted: #a59fa9;
   --stage-line: #3b3642;
   --stage-shadow: 0 18px 40px -24px rgb(0 0 0 / .6);
-  --wave-idle: rgb(245 241 234 / .22);
+  --wave-idle: rgb(245 241 234 / .32);
   --playhead: #f5f1ea;
   --wave-selected: #f5f1ea;
   --mark: #5b4a17;
@@ -66,7 +66,7 @@
     --stage-muted: #a59fa9;
     --stage-line: #3b3642;
     --stage-shadow: 0 18px 40px -24px rgb(0 0 0 / .6);
-    --wave-idle: rgb(245 241 234 / .22);
+    --wave-idle: rgb(245 241 234 / .32);
     --playhead: #f5f1ea;
     --wave-selected: #f5f1ea;
     --mark: #5b4a17;

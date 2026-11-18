@@ -310,8 +310,8 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
     const now = performance.now();
     if (now - lastPost < 250) return;
     lastPost = now;
-    const text = info.decode(ids.map(Number).filter((id) => id < info.eos).slice(-60));
-    post({ type: 'live', seconds, doneWork: workUntil(seconds), text });
+    // Solo el avance: el texto aparece cuando termina cada bloque (más liviano).
+    post({ type: 'live', seconds, doneWork: workUntil(seconds) });
   };
 
   const features: Tensor[] = [];

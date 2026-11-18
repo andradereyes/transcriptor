@@ -16,6 +16,11 @@ function hexToRgb(hex: string): Rgb {
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t)) as Rgb;
 const css = (c: Rgb, alpha = 1) => `rgb(${c[0]} ${c[1]} ${c[2]} / ${alpha})`;
 
+/**
+ * Alto de referencia en píxeles para las cintas y las chispas. Se dibujan con medidas
+ * fijas (no en proporción al panel) para que no se muevan cuando el panel cambia de alto.
+ */
+const REF = 240;
 const RIBBONS = 2;
 const LINES = 14;
 const SPARKS = 22;
@@ -24,7 +29,9 @@ export class StageBackground {
   private ctx: CanvasRenderingContext2D;
   private raf = 0;
   private running = false;
-  private start = performance.now();
+  /** Segundos de animación. Solo avanza mientras el fondo se mueve: quieto, queda congelado. */
+  private time = 0;
+  private lastFrame = 0;
   private reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   accent = '#ff6b57';
   dark = true;
@@ -48,7 +55,10 @@ export class StageBackground {
     this.running = run;
     cancelAnimationFrame(this.raf);
     if (run) {
-      const tick = () => {
+      this.lastFrame = performance.now();
+      const tick = (now: number) => {
+        this.time += Math.min(0.1, (now - this.lastFrame) / 1000);
+        this.lastFrame = now;
         this.draw();
         this.raf = requestAnimationFrame(tick);
       };
@@ -67,7 +77,7 @@ export class StageBackground {
       canvas.height = Math.round(h * dpr);
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const t = ((performance.now() - this.start) / 1000) * (this.reduced ? 0.25 : 1);
+    const t = this.time * (this.reduced ? 0.25 : 1);
     const accent = hexToRgb(this.accent);
     const black: Rgb = [0, 0, 0];
     const white: Rgb = [255, 255, 255];
@@ -75,14 +85,14 @@ export class StageBackground {
     // Degradado del color elegido: oscuro en modo oscuro, claro en modo claro.
     const top = this.dark ? mix(accent, black, 0.6) : mix(accent, white, 0.55);
     const bottom = this.dark ? mix(accent, black, 0.88) : mix(accent, white, 0.85);
-    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    const bg = ctx.createLinearGradient(0, 0, 0, REF * 1.6);
     bg.addColorStop(0, css(top));
     bg.addColorStop(1, css(bottom));
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
     // Brillo suave detrás de la cinta.
-    const glow = ctx.createLinearGradient(0, h * 0.3, 0, h * 0.8);
+    const glow = ctx.createLinearGradient(0, REF * 0.3, 0, REF * 0.8);
     glow.addColorStop(0, css(white, 0));
     glow.addColorStop(0.5, css(white, this.dark ? 0.06 : 0.2));
     glow.addColorStop(1, css(white, 0));
@@ -92,9 +102,9 @@ export class StageBackground {
     // Dos cintas, cada una de muchas líneas con la fase apenas corrida: juntas parecen tela.
     ctx.lineWidth = 1.4;
     for (let r = 0; r < RIBBONS; r++) {
-      const base = h * (0.56 + r * 0.05);
-      const amp = h * (0.13 - r * 0.035);
-      const spread = h * (0.07 + r * 0.03);
+      const base = REF * (0.56 + r * 0.05);
+      const amp = REF * (0.13 - r * 0.035);
+      const spread = REF * (0.07 + r * 0.03);
       for (let i = 0; i < LINES; i++) {
         const f = i / (LINES - 1);
         const edge = 1 - Math.abs(f - 0.5) * 2; // más opacas al centro de la cinta
@@ -122,9 +132,12 @@ export class StageBackground {
       const x = ((i * 0.618) % 1) * w + 20 * Math.sin(t * 0.4 + i);
       const twinkle = 0.5 + 0.5 * Math.sin(t * (1.2 + (i % 4) * 0.3) + i);
       ctx.fillStyle = css(white, (this.dark ? 0.4 : 0.75) * twinkle);
-      ctx.beginPath();
-      ctx.arc(x, y * h, 1 + (i % 3) * 0.7, 0, Math.PI * 2);
-      ctx.fill();
+      // Se repiten cada REF píxeles hacia abajo para cubrir paneles más altos.
+      for (let k = 0; y * REF + k * REF < h; k++) {
+        ctx.beginPath();
+        ctx.arc(x, y * REF + k * REF, 1 + (i % 3) * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 }

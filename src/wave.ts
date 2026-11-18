@@ -360,11 +360,11 @@ export class Waveform {
       const bh = Math.max(1.5, Math.min(1, v) * (mid - 2));
       const mid0 = (t0 + t1) / 2;
       let fill = idle;
-      if (sel ? mid0 >= sel.start && mid0 <= sel.end : this.mode === 'select') fill = selected;
       if (mid0 >= this.done.from && mid0 < this.done.to) fill = doneColor;
-      // Fuera de lo que se transcribe, la onda queda tenue (en modo reproductor).
-      const cov = this.coverage;
-      const outside = this.mode === 'play' && cov && (mid0 < cov.from || mid0 > cov.to);
+      // Fuera de lo que se va a transcribir (el tramo elegido) o de lo que ya se transcribió,
+      // la onda queda tenue. Es el mismo aspecto antes, durante y después de transcribir.
+      const cov = this.mode === 'select' ? (sel ? { from: sel.start, to: sel.end } : null) : this.coverage;
+      const outside = this.mode !== 'none' && cov && (mid0 < cov.from || mid0 > cov.to);
       ctx.globalAlpha = outside ? 0.3 : 1;
       ctx.fillStyle = fill;
       ctx.fillRect(x, mid - bh, bar, bh * 2);
@@ -373,10 +373,12 @@ export class Waveform {
 
     const toX = (sec: number) => ((sec - start) / span) * w;
 
-    // Bordes del tramo elegido.
+    // Bordes del tramo elegido: líneas finas, más visibles al pasar el mouse para arrastrarlas.
     if (sel) {
       ctx.fillStyle = selected;
+      ctx.globalAlpha = 0.55;
       for (const s of [sel.start, sel.end]) ctx.fillRect(Math.round(toX(s)) - 1, 0, 2, waveH);
+      ctx.globalAlpha = 1;
     }
 
     // Franja de palabras dudosas: una rayita por palabra.

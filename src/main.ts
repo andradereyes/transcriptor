@@ -439,7 +439,6 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
       setPending(msg.doneSeconds < to && !stopping ? msg.doneSeconds : null, '');
     } else if (msg.type === 'live' && !paused && !stopping) {
       showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
-      setPending(lastDone, msg.text.trim());
     }
   });
   stopping = false;

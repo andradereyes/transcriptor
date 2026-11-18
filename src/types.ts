@@ -58,8 +58,8 @@ export type FromWorker =
       totalWork: number;
       segments: Segment[];
     }
-  /** Avance dentro del tramo actual: hasta dónde llegó el modelo y el texto que lleva. */
-  | { type: 'live'; seconds: number; doneWork: number; text: string }
+  /** Avance dentro del tramo actual: hasta dónde llegó el modelo. */
+  | { type: 'live'; seconds: number; doneWork: number }
   | {
       type: 'done';
       ms: number;

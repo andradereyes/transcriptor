@@ -332,6 +332,8 @@ body[data-state='working']:not(.is-paused) .status-title::after {
 .tool.flash span { display: inline; }
 
 .error { color: var(--danger); margin: 14px 4px 0; }
+.error p { margin: 0; }
+.error-detail { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 
 /* ---------- Texto ---------- */
 

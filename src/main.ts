@@ -249,8 +249,8 @@ async function setFile(f: File | undefined) {
   } catch (err) {
     if (file !== f) return;
     console.error(err);
-    showError(err);
     clearFile();
+    showError(err, f);
   }
 }
 
@@ -531,14 +531,34 @@ stopBtn.addEventListener('click', () => {
 });
 continueBtn.addEventListener('click', () => void continueFrom());
 
-function showError(err: unknown) {
+function showError(err: unknown, opening: File | null = null) {
   errorBox.hidden = false;
-  $('error-text').textContent = explainError(err);
+  $('error-text').textContent = opening ? explainOpenError(err, opening) : explainError(err);
+  // El detalle técnico, en chico: con una captura se sabe qué falló exactamente.
+  const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  $('error-detail').textContent = `Detalle: ${detail}`;
+}
+
+/** Explica por qué no se pudo abrir un archivo y qué hacer. */
+function explainOpenError(err: unknown, f: File): string {
+  const text = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+  const isVideo = f.type.startsWith('video/') || /\.(mov|mp4|m4v|webm|avi|mkv)$/i.test(f.name);
+  const mb = Math.round(f.size / 1024 ** 2);
+  if (/memory|allocation|RangeError|quota/i.test(text)) {
+    return `El archivo (${mb} MB) es demasiado grande para la memoria de este dispositivo. Prueba en un computador o con un archivo más corto.`;
+  }
+  if (isVideo) {
+    return (
+      'No se pudo sacar el audio de este video en este navegador. Los videos del iPhone (.MOV) suelen fallar en Safari. ' +
+      'Prueba en un computador con Chrome, o conviértelo antes a audio (en iPhone, con la app Atajos: «Codificar contenido» con «Solo audio»).'
+    );
+  }
+  return 'No se pudo abrir ese archivo en este navegador. Prueba con un MP3, M4A o WAV.';
 }
 
 function explainError(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
-  if (/decode|EncodingError|Unable to decode/i.test(text)) {
+  if (/decode|EncodingError|Unable to decode/i.test(text) || (err instanceof Error && err.name === 'EncodingError')) {
     return 'No se pudo abrir ese archivo. Prueba con un MP3 o WAV.';
   }
   if (/memory|allocation|out of memory|OOM/i.test(text)) {

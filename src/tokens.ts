@@ -96,3 +96,36 @@ function groupWords(tokens: { id: number; p: number | null }[], info: TokenInfo)
   if (pendingPrefix) words.push({ text: pendingPrefix, p: 1 });
   return words;
 }
+
+/**
+ * Busca si el final de `tokens` es un mismo patrón repetido muchas veces, como
+ * ". . . . ." o "gracias gracias gracias". Es la forma típica en que Whisper se
+ * queda pegado con ruido o silencio. Devuelve dónde empieza la repetición (dejando
+ * una sola copia del patrón) o null si no hay.
+ */
+export function findRepetition(tokens: number[]): number | null {
+  const n = tokens.length;
+  for (let period = 1; period <= 8; period++) {
+    const copies = period === 1 ? 10 : 5;
+    if (n < period * copies) continue;
+    let ok = true;
+    for (let i = n - period * copies; i < n - period && ok; i++) {
+      if (tokens[i] !== tokens[i + period]) ok = false;
+    }
+    if (!ok) continue;
+    let start = n - period * copies;
+    while (start > 0 && tokens[start - 1] === tokens[start - 1 + period]) start--;
+    return start + period;
+  }
+  return null;
+}
+
+/** Quita filas de signos repetidos ("......", "?????") que a veces deja el modelo. */
+export function cleanSegments(segments: Segment[]): Segment[] {
+  for (const s of segments) {
+    s.words = s.words
+      .map((w) => ({ ...w, text: w.text.replace(/([.,;:!?¡¿…-])\1{3,}/g, '$1') }))
+      .filter((w) => /[\p{L}\p{N}]/u.test(w.text) || w.text.trim().length <= 3);
+  }
+  return segments.filter((s) => s.words.some((w) => /[\p{L}\p{N}]/u.test(w.text)));
+}

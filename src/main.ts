@@ -152,6 +152,22 @@ function setPhaseNote(phase: Phase, note: string) {
   phaseEl(phase).querySelector('.phase-note')!.textContent = note;
 }
 
+/**
+ * En las etapas sin avance medible (leer el audio, preparar el modelo) se muestra
+ * cuánto tiempo lleva, para que se note que no está pegado.
+ */
+let tickTimer = 0;
+function startTicker(phase: Phase, prefix = '') {
+  stopTicker();
+  const t0 = performance.now();
+  const tick = () => setPhaseNote(phase, `${prefix}lleva ${formatTime((performance.now() - t0) / 1000)}`);
+  tick();
+  tickTimer = window.setInterval(tick, 1000);
+}
+function stopTicker() {
+  clearInterval(tickTimer);
+}
+
 /** Barra con avance conocido (0 a 1) o, con null, una barra animada sin porcentaje. */
 function setBar(fraction: number | null) {
   barEl.classList.toggle('indeterminate', fraction == null);
@@ -215,12 +231,16 @@ async function run() {
     // 1. Leer el audio.
     setPhase('audio');
     setBar(null);
-    workDetail.textContent = 'Un archivo de una hora puede tardar unos segundos.';
+    startTicker('audio');
+    workDetail.textContent =
+      `El navegador está abriendo el archivo (${formatBytes(file.size)}). Con una clase de una hora ` +
+      'puede tardar hasta un minuto, sobre todo en computadores con poca memoria.';
     const tDecode = performance.now();
     const audio = await decodeAudio(file);
     const decodeMs = performance.now() - tDecode;
     const duration = audio.length / 16000;
-    setPhaseNote('audio', formatTime(duration));
+    stopTicker();
+    setPhaseNote('audio', `${formatTime(duration)} de audio`);
 
     // 2 y 3. Descargar y preparar el modelo (solo si cambió).
     let loadMs = 0;
@@ -258,31 +278,39 @@ async function run() {
     }
 
     // 4. Transcribir.
+    stopTicker();
     setPhase('transcribe', `0:00 de ${formatTime(duration)}`);
     setBar(0);
     workDetail.textContent = 'El texto va apareciendo abajo a medida que avanza.';
     result.hidden = false;
     audioEl.src = URL.createObjectURL(file);
-    const tStart = performance.now();
     let lastDone = 0;
-    const showProgress = (seconds: number) => {
+    let totalWork = 0;
+    // Momento y trabajo hecho cuando terminó el primer tramo con voz. El tiempo restante
+    // se calcula desde ahí: el primer tramo incluye costos de arranque que no se repiten.
+    let ref: { t: number; work: number } | null = null;
+    const showProgress = (seconds: number, doneWork: number) => {
       setBar(seconds / duration);
-      const elapsed = (performance.now() - tStart) / 1000;
-      const left = lastDone > 20 ? ((duration - lastDone) * elapsed) / lastDone : null;
-      setPhaseNote(
-        'transcribe',
-        `${formatTime(seconds)} de ${formatTime(duration)}` + (left != null ? ` · quedan unos ${formatMinutes(left)}` : ''),
-      );
+      let eta = '';
+      if (ref && doneWork - ref.work > 20 && totalWork > 0) {
+        const rate = (doneWork - ref.work) / ((performance.now() - ref.t) / 1000);
+        eta = ` · quedan unos ${formatMinutes((totalWork - doneWork) / rate)}`;
+      } else if (totalWork - doneWork > 1) {
+        eta = ' · calculando cuánto falta…';
+      }
+      setPhaseNote('transcribe', `${formatTime(seconds)} de ${formatTime(duration)}${eta}`);
     };
     send({ type: 'transcribe', audio }, [audio.buffer]);
     const done = await until('done', (msg) => {
       if (msg.type === 'progress') {
         appendSegments(msg.segments);
         lastDone = msg.doneSeconds;
-        showProgress(msg.doneSeconds);
+        totalWork = msg.totalWork;
+        if (!ref && msg.doneWork > 0) ref = { t: performance.now(), work: msg.doneWork };
+        showProgress(msg.doneSeconds, msg.doneWork);
         liveEl.hidden = true;
       } else if (msg.type === 'live') {
-        showProgress(Math.max(lastDone, msg.seconds));
+        showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
         liveEl.hidden = !msg.text.trim();
         liveEl.textContent = '…' + msg.text.trim().slice(-140);
       }
@@ -310,6 +338,7 @@ async function run() {
     updateReview();
   } catch (err) {
     console.error(err);
+    stopTicker();
     working.hidden = true;
     setup.hidden = false;
     errorBox.hidden = false;
@@ -324,6 +353,7 @@ async function run() {
 
 function enterPrepare() {
   setBar(null);
+  startTicker('prepare');
   workDetail.textContent =
     'El modelo se está cargando en la tarjeta gráfica. Puede tardar uno o dos minutos y el ' +
     'computador puede ponerse lento mientras tanto. Es normal.';

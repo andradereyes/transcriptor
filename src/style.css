@@ -217,6 +217,7 @@ button.accent:hover:not(:disabled) { filter: brightness(1.08); border-color: var
   font: 18px/1.75 var(--serif);
   margin-bottom: 40px;
 }
+.sheet:empty { display: none; }
 .para { display: grid; grid-template-columns: 56px 1fr; gap: 0 16px; margin: 0 0 1.1em; }
 .para:last-child { margin-bottom: 0; }
 .ts {
@@ -224,6 +225,7 @@ button.accent:hover:not(:disabled) { filter: brightness(1.08); border-color: var
   border: none; background: none; padding: 7px 0 0; text-align: left; align-self: start;
 }
 .ts:hover { color: var(--accent); }
+.para-text { min-width: 0; overflow-wrap: anywhere; }
 .para-text p { margin: 0; }
 .warning {
   font: 13px/1.4 var(--sans); color: var(--doubt);

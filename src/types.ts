@@ -56,9 +56,20 @@ export type FromWorker =
   | { type: 'status'; text: string }
   | { type: 'download'; loaded: number; total: number }
   | { type: 'ready'; loadMs: number }
-  | { type: 'progress'; doneSeconds: number; totalSeconds: number; segments: Segment[] }
+  /**
+   * doneWork y totalWork cuentan solo los segundos con voz, que son los que toman tiempo.
+   * Sirven para calcular cuánto falta sin que los silencios (que se saltan) engañen el cálculo.
+   */
+  | {
+      type: 'progress';
+      doneSeconds: number;
+      totalSeconds: number;
+      doneWork: number;
+      totalWork: number;
+      segments: Segment[];
+    }
   /** Avance dentro del tramo actual: hasta dónde llegó el modelo y el texto que lleva. */
-  | { type: 'live'; seconds: number; text: string }
+  | { type: 'live'; seconds: number; doneWork: number; text: string }
   | {
       type: 'done';
       ms: number;

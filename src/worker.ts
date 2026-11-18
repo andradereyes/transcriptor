@@ -4,6 +4,7 @@ import {
   AutoTokenizer,
   LogitsProcessor,
   LogitsProcessorList,
+  StoppingCriteria,
   WhisperForConditionalGeneration,
   env,
   type PreTrainedTokenizer,
@@ -11,7 +12,7 @@ import {
   type Tensor,
 } from '@huggingface/transformers';
 import { SAMPLE_RATE, hasSpeech, splitAtPauses, type Chunk } from './audio';
-import { tokensToSegments, type TokenInfo } from './tokens';
+import { cleanSegments, findRepetition, tokensToSegments, type TokenInfo } from './tokens';
 import { MODELS, type FromWorker, type Segment, type ToWorker } from './types';
 
 env.allowLocalModels = false;
@@ -67,6 +68,24 @@ class CaptureLast extends LogitsProcessorList {
   }
 }
 
+/** Detiene la generación apenas el modelo empieza a repetir lo mismo. */
+class RepetitionStop extends StoppingCriteria {
+  detected = false;
+
+  constructor(private begin: number, private info: TokenInfo) {
+    super();
+  }
+
+  _call(inputIds: (number | bigint)[][]): boolean[] {
+    const text = inputIds[0]
+      .slice(this.begin)
+      .map(Number)
+      .filter((id) => id < this.info.eos);
+    if (!this.detected && findRepetition(text) != null) this.detected = true;
+    return [this.detected];
+  }
+}
+
 async function load(msg: Extract<ToWorker, { type: 'load' }>) {
   const info = MODELS.find((m) => m.key === msg.model)!;
   const t0 = performance.now();
@@ -119,13 +138,18 @@ interface ChunkResult {
   segments: Segment[];
   /** Último instante (en segundos, relativo al tramo) que el modelo marcó. */
   lastTime: number;
-  hitLimit: boolean;
+  /** El modelo se quedó repitiendo y se cortó esa parte. */
+  repeated: boolean;
 }
+
+/** Segundos con voz entre el inicio del audio y `seconds`. Se arma al empezar cada audio. */
+let workUntil: (seconds: number) => number = () => 0;
 
 /** Mediciones por tramo, para entender dónde se va el tiempo. */
 let timings: { audioS: number; tokens: number; firstStepMs: number; totalMs: number }[] = [];
 
 const MAX_NEW_TOKENS = 440; // El decoder admite 448 tokens en total.
+const INIT_TOKENS = 3; // <|startoftranscript|> <|es|> <|transcribe|>
 
 async function transcribeChunk(audio: Float32Array, offset: number, report = true): Promise<ChunkResult> {
   const info = tokenInfo!;
@@ -143,9 +167,10 @@ async function transcribeChunk(audio: Float32Array, offset: number, report = tru
     if (now - lastPost < 250) return;
     lastPost = now;
     const text = info.decode(ids.map(Number).filter((id) => id < info.eos).slice(-60));
-    post({ type: 'live', seconds, text });
+    post({ type: 'live', seconds, doneWork: workUntil(seconds), text });
   };
   const capture = new ConfidenceCapture(onStep);
+  const repetition = new RepetitionStop(INIT_TOKENS, info);
   const { input_features } = await processor!(audio);
 
   // max_new_tokens evita el bucle interno de Transformers.js que vuelve a generar
@@ -158,13 +183,24 @@ async function transcribeChunk(audio: Float32Array, offset: number, report = tru
     return_timestamps: true,
     max_new_tokens: MAX_NEW_TOKENS,
     logits_processor: new CaptureLast(capture),
+    stopping_criteria: [repetition],
   } as any)) as Tensor;
 
   const all = (output.tolist() as bigint[][])[0].map(Number);
-  const generated = all.slice(all.length - capture.steps.length);
-  const probs = generated.map((id, i) => (capture.steps[i]?.id === id ? capture.steps[i].p : null));
+  let generated = all.slice(all.length - capture.steps.length);
+  let probs = generated.map((id, i) => (capture.steps[i]?.id === id ? capture.steps[i].p : null));
 
-  const segments = tokensToSegments(generated, probs, offset, info);
+  // Si el modelo se quedó repitiendo, se corta justo donde empezó la repetición.
+  const textIdx = generated.map((id, i) => (id < info.eos ? i : -1)).filter((i) => i >= 0);
+  const rep = findRepetition(textIdx.map((i) => generated[i]));
+  const repeated = rep != null;
+  if (rep != null && rep < textIdx.length) {
+    const cut = textIdx[rep];
+    generated = generated.slice(0, cut);
+    probs = probs.slice(0, cut);
+  }
+
+  const segments = cleanSegments(tokensToSegments(generated, probs, offset, info));
   const duration = audio.length / SAMPLE_RATE;
   const lastTs = [...generated].reverse().find((id) => id >= info.timestampBegin);
   const lastTime = lastTs != null ? (lastTs - info.timestampBegin) * 0.02 : 0;
@@ -180,7 +216,7 @@ async function transcribeChunk(audio: Float32Array, offset: number, report = tru
   return {
     segments,
     lastTime,
-    hitLimit: generated.length >= MAX_NEW_TOKENS && generated.at(-1) !== info.eos,
+    repeated: repeated || (generated.length >= MAX_NEW_TOKENS && generated.at(-1) !== info.eos),
   };
 }
 
@@ -189,6 +225,10 @@ async function transcribe(audio: Float32Array) {
   timings = [];
   const totalSeconds = audio.length / SAMPLE_RATE;
   const { chunks, speechLevel } = splitAtPauses(audio);
+
+  const voiced = chunks.filter((c) => !c.silent).map((c) => [c.start / SAMPLE_RATE, c.end / SAMPLE_RATE]);
+  const totalWork = voiced.reduce((n, [a, b]) => n + (b - a), 0);
+  workUntil = (t) => voiced.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, t) - a), 0);
 
   const queue: Chunk[] = [...chunks];
   while (queue.length > 0) {
@@ -201,9 +241,12 @@ async function transcribe(audio: Float32Array) {
       const result = await transcribeChunk(piece, offset);
       segments = result.segments;
 
-      if (result.hitLimit) {
-        for (const s of segments) s.warning = 'Este tramo puede tener texto repetido. Conviene escucharlo.';
-      } else {
+      if (result.repeated) {
+        const note = 'Aquí el modelo se trabó y puede faltar texto. Conviene escuchar este tramo.';
+        if (segments.length > 0) segments[segments.length - 1].warning = note;
+        else segments = [{ start: offset, end: chunk.end / SAMPLE_RATE, words: [], warning: note }];
+      }
+      {
         // A veces Whisper termina antes de tiempo y se salta el final del tramo.
         // Si después de la última marca queda voz, se transcribe ese resto aparte.
         const restStart = chunk.start + Math.round(result.lastTime * SAMPLE_RATE);
@@ -221,7 +264,14 @@ async function transcribe(audio: Float32Array) {
     }
 
     const doneSeconds = queue.length > 0 ? queue[0].start / SAMPLE_RATE : totalSeconds;
-    post({ type: 'progress', doneSeconds, totalSeconds, segments });
+    post({
+      type: 'progress',
+      doneSeconds,
+      totalSeconds,
+      doneWork: workUntil(doneSeconds),
+      totalWork,
+      segments,
+    });
   }
 
   post({ type: 'done', ms: performance.now() - t0, timings });

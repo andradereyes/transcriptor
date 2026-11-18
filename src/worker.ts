@@ -170,6 +170,7 @@ async function load(msg: Extract<ToWorker, { type: 'load' }>) {
   };
 
   // Una pasada corta en silencio: la tarjeta gráfica compila sus programas la primera vez.
+  post({ type: 'status', text: 'warmup' });
   await runPieces([new Float32Array(SAMPLE_RATE)], [0], false);
 
   post({ type: 'ready', loadMs: performance.now() - t0 });

@@ -1,7 +1,7 @@
 /**
  * Forma de onda del audio dibujada en un canvas. Sirve de barra de progreso mientras
- * se transcribe y de reproductor al terminar: clic para saltar a ese momento.
- * Encima muestra marcas donde hay palabras dudosas.
+ * se transcribe y de reproductor: clic para saltar a ese momento. Bajo la onda hay
+ * una franja con las palabras dudosas.
  */
 
 /** Calcula `n` picos (0 a 1) a partir del audio, para dibujar la onda. */
@@ -32,6 +32,15 @@ export interface Mark {
   id: number;
 }
 
+/**
+ * Animaciones:
+ * - 'live': una onda inventada que avanza, como audio en vivo (sin archivo o abriéndolo).
+ * - 'swell': la onda real ondula suave (preparando el modelo).
+ */
+export type Motion = 'live' | 'swell' | null;
+
+const LANE = 10; // alto de la franja de palabras dudosas
+
 export class Waveform {
   private ctx: CanvasRenderingContext2D;
   private peaks: Float32Array | null = null;
@@ -39,24 +48,28 @@ export class Waveform {
   private progress = 0;
   private playhead: number | null = null;
   private marks: Mark[] = [];
-  private loading = false;
+  private motion: Motion = null;
   private raf = 0;
-  private shimmer = 0;
+  private t = 0;
+  private reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   onSeek: (seconds: number) => void = () => {};
   onMark: (id: number) => void = () => {};
+  /** Se puede hacer clic cuando el audio ya se puede escuchar. */
+  interactive = false;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
     new ResizeObserver(() => this.draw()).observe(canvas);
     canvas.addEventListener('click', (e) => this.click(e));
     canvas.addEventListener('mousemove', (e) => {
-      canvas.style.cursor = this.duration && this.interactive ? (this.markAt(e) ? 'pointer' : 'col-resize') : '';
+      if (!this.interactive || !this.duration) {
+        canvas.style.cursor = '';
+        return;
+      }
+      canvas.style.cursor = this.markAt(e) ? 'pointer' : 'col-resize';
     });
   }
-
-  /** Solo se puede hacer clic al terminar la transcripción. */
-  interactive = false;
 
   set(peaks: Float32Array | null, duration: number) {
     this.peaks = peaks;
@@ -82,14 +95,13 @@ export class Waveform {
     this.draw();
   }
 
-  /** Brillo que recorre la onda, para las etapas sin avance medible. */
-  setLoading(on: boolean) {
-    if (on === this.loading) return;
-    this.loading = on;
+  setMotion(motion: Motion) {
+    if (motion === this.motion) return;
+    this.motion = motion;
     cancelAnimationFrame(this.raf);
-    if (on) {
+    if (motion) {
       const tick = (t: number) => {
-        this.shimmer = (t / 1800) % 1;
+        this.t = t / 1000;
         this.draw();
         this.raf = requestAnimationFrame(tick);
       };
@@ -99,6 +111,14 @@ export class Waveform {
 
   private color(name: string) {
     return getComputedStyle(this.canvas).getPropertyValue(name).trim();
+  }
+
+  /** Altura (0 a 1) de una onda inventada que avanza: suma de ondas lentas y rápidas. */
+  private liveValue(i: number) {
+    const x = i * 0.18 - this.t * (this.reduced ? 0.6 : 3.2);
+    const slow = 0.5 + 0.5 * Math.sin(x * 0.23) * Math.sin(x * 0.051 + 1.3);
+    const fast = 0.55 + 0.45 * Math.sin(x * 1.7 + Math.sin(x * 0.37) * 2);
+    return 0.08 + 0.62 * slow * fast;
   }
 
   private draw() {
@@ -114,45 +134,39 @@ export class Waveform {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const markZone = 12;
-    const top = markZone + 4;
-    const mid = top + (h - top) / 2;
-    const maxH = (h - top) / 2;
+    const waveH = h - LANE - 6;
+    const mid = waveH / 2;
     const bar = 2;
     const gap = 1.5;
     const count = Math.floor(w / (bar + gap));
 
     const idle = this.color('--wave-idle');
     const done = this.color('--wave-done');
-    const glow = this.color('--wave-glow');
 
     for (let i = 0; i < count; i++) {
       const x = i * (bar + gap);
       const f = i / count;
-      let v = 0.04;
-      if (this.peaks) v = Math.max(0.04, this.peaks[Math.floor(f * this.peaks.length)]);
-      else v = 0.04 + 0.03 * Math.sin(i * 0.5);
-      const bh = Math.max(1.5, v * maxH);
-      let fill = f < this.progress ? done : idle;
-      if (this.loading) {
-        const d = Math.abs(f - (this.shimmer * 1.4 - 0.2));
-        if (d < 0.12) fill = glow;
+      let v: number;
+      if (this.motion === 'live' || !this.peaks) {
+        v = this.motion === 'live' ? this.liveValue(i) : 0.05;
+      } else {
+        v = Math.max(0.04, this.peaks[Math.floor(f * this.peaks.length)]);
+        if (this.motion === 'swell') {
+          v *= 0.72 + 0.28 * Math.sin(f * 14 - this.t * (this.reduced ? 0.8 : 2.6));
+        }
       }
-      ctx.fillStyle = fill;
+      const bh = Math.max(1.5, v * (mid - 2));
+      ctx.fillStyle = f < this.progress ? done : idle;
       ctx.fillRect(x, mid - bh, bar, bh * 2);
     }
 
-    // Marcas de palabras dudosas.
+    // Franja de palabras dudosas: una rayita por palabra. Muchas juntas se ven como una mancha.
     if (this.duration && this.marks.length) {
       ctx.fillStyle = this.color('--tick');
+      const y = h - LANE;
       for (const m of this.marks) {
         const x = (m.time / this.duration) * w;
-        ctx.beginPath();
-        ctx.moveTo(x - 4, 2);
-        ctx.lineTo(x + 4, 2);
-        ctx.lineTo(x, 9);
-        ctx.closePath();
-        ctx.fill();
+        ctx.fillRect(Math.round(x) - 1, y, 2, LANE);
       }
     }
 
@@ -160,19 +174,19 @@ export class Waveform {
     if (this.duration && this.playhead != null) {
       const x = (this.playhead / this.duration) * w;
       ctx.fillStyle = this.color('--playhead');
-      ctx.fillRect(Math.round(x) - 1, top - 2, 2, h - top + 2);
+      ctx.fillRect(Math.round(x) - 1, 0, 2, waveH);
     }
   }
 
+  /** La palabra dudosa más cercana si el clic fue en la franja de abajo. */
   private markAt(e: MouseEvent): Mark | null {
     const r = this.canvas.getBoundingClientRect();
-    const y = e.clientY - r.top;
-    if (y > 16) return null;
-    const x = e.clientX - r.left;
+    if (e.clientY - r.top < r.height - LANE - 8 || !this.marks.length) return null;
+    const t = ((e.clientX - r.left) / r.width) * this.duration;
     let best: Mark | null = null;
-    let bestD = 7;
+    let bestD = (10 / r.width) * this.duration; // hasta 10 px de distancia
     for (const m of this.marks) {
-      const d = Math.abs((m.time / this.duration) * r.width - x);
+      const d = Math.abs(m.time - t);
       if (d < bestD) {
         bestD = d;
         best = m;

@@ -1,9 +1,9 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/figtree';
 import './style.css';
-import { decodeAudio } from './audio';
+import { decodeAudio, readFile } from './audio';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
-import { Waveform, computePeaks } from './wave';
+import { Waveform, computePeaks, type Motion } from './wave';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -20,6 +20,7 @@ const workPercent = $<HTMLElement>('work-percent');
 const errorBox = $<HTMLElement>('error');
 const audioEl = $<HTMLAudioElement>('audio');
 const playBtn = $<HTMLButtonElement>('play');
+const speedBtn = $<HTMLButtonElement>('speed');
 const transcriptEl = $<HTMLElement>('transcript');
 const statsEl = $<HTMLElement>('stats');
 const reviewCount = $<HTMLElement>('review-count');
@@ -29,25 +30,51 @@ const pop = $<HTMLElement>('pop');
 const popInput = $<HTMLInputElement>('pop-input');
 const popOk = $<HTMLButtonElement>('pop-ok');
 const popHint = $<HTMLElement>('pop-hint');
+const popAllWrap = $<HTMLElement>('pop-all-wrap');
+const popAll = $<HTMLInputElement>('pop-all');
+const popAllText = $<HTMLElement>('pop-all-text');
 
 const wave = new Waveform($<HTMLCanvasElement>('wave'));
 
-type State = 'empty' | 'ready' | 'working' | 'done';
+/* ---------- Estado de la página ---------- */
+
+type State = 'empty' | 'opening' | 'ready' | 'preparing' | 'working' | 'done';
+
 function setState(state: State) {
   document.body.dataset.state = state;
-  wave.interactive = state === 'done';
+  wave.interactive = state === 'working' || state === 'done';
+  const motion: Record<State, Motion> = {
+    empty: 'live',
+    opening: 'live',
+    ready: null,
+    preparing: 'swell',
+    working: null,
+    done: null,
+  };
+  wave.setMotion(motion[state]);
+}
+
+function state(): State {
+  return document.body.dataset.state as State;
+}
+
+/** Título, detalle y porcentaje del panel mientras trabaja. */
+function setStage(title: string, detail: string, percent: number | null) {
+  workTitle.textContent = title;
+  workDetail.textContent = detail;
+  workPercent.textContent = percent == null ? '' : `${Math.floor(percent * 100)}%`;
 }
 
 let file: File | null = null;
 /** Audio decodificado del archivo elegido. Se entrega al worker al transcribir. */
-let audioPromise: Promise<Float32Array> | null = null;
+let audioData: Float32Array | null = null;
 let duration = 0;
 let device: 'webgpu' | 'wasm' = 'wasm';
 let fp16 = false;
 let recommended: ModelKey = 'turbo';
-/** Tramos que se procesan a la vez. Se puede forzar con ?lote=N en la dirección, para comparar. */
-let batch = 1;
 let selected: ModelKey = 'turbo';
+/** Tramos que se procesan a la vez. Está en prueba: solo con ?lote=N en la dirección. */
+let batch = 1;
 
 /* ---------- Qué puede usar este dispositivo ---------- */
 
@@ -69,14 +96,12 @@ async function detectDevice() {
     /* sin WebGPU */
   }
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
-  // Procesar varios tramos a la vez está en prueba: por ahora solo con ?lote=N.
-  batch = 1;
-  const forced = Number(new URLSearchParams(location.search).get('lote'));
-  if (forced >= 1 && forced <= 8) batch = Math.floor(forced);
-
   if (device === 'webgpu' && fp16 && vendor !== 'intel' && memory >= 8) recommended = 'turbo';
   else if (device === 'webgpu' || memory >= 8) recommended = 'small';
   else recommended = 'base';
+
+  const forced = Number(new URLSearchParams(location.search).get('lote'));
+  if (forced >= 1 && forced <= 8) batch = Math.floor(forced);
 
   if (device !== 'webgpu') {
     deviceNote.hidden = false;
@@ -174,42 +199,42 @@ async function deleteModel(id: string) {
 
 /* ---------- Archivo ---------- */
 
-function setFile(f: File | undefined) {
+/** Abre el archivo: lo lee, lo decodifica y dibuja su forma de onda. */
+async function setFile(f: File | undefined) {
   if (!f || running) return;
   file = f;
+  audioData = null;
   errorBox.hidden = true;
   fileNameEl.textContent = f.name;
   clockEl.textContent = '';
-  setState('ready');
-  startBtn.disabled = false;
   wave.set(null, 0);
-  wave.setLoading(true);
-  audioPromise = openAudio(f);
-}
-
-/** Decodifica el audio y dibuja su forma de onda. */
-async function openAudio(f: File): Promise<Float32Array> {
+  setState('opening');
   try {
-    const audio = await decodeAudio(f);
-    if (file !== f) return audio;
+    setStage('Abriendo el audio', 'Leyendo el archivo', 0);
+    const buffer = await readFile(f, (p) => {
+      if (file === f) setStage('Abriendo el audio', 'Leyendo el archivo', p);
+    });
+    if (file !== f) return;
+    setStage('Abriendo el audio', 'Decodificando el sonido', null);
+    const audio = await decodeAudio(buffer);
+    if (file !== f) return;
+    audioData = audio;
     duration = audio.length / 16000;
     clockEl.textContent = formatTime(duration);
-    wave.setLoading(false);
     wave.set(computePeaks(audio), duration);
-    return audio;
+    setState('ready');
+    startBtn.disabled = false;
   } catch (err) {
-    if (file === f) {
-      wave.setLoading(false);
-      showError(err);
-      clearFile();
-    }
-    throw err;
+    if (file !== f) return;
+    console.error(err);
+    showError(err);
+    clearFile();
   }
 }
 
 function clearFile() {
   file = null;
-  audioPromise = null;
+  audioData = null;
   fileInput.value = '';
   fileNameEl.textContent = '';
   clockEl.textContent = '';
@@ -217,7 +242,7 @@ function clearFile() {
   setState('empty');
 }
 
-fileInput.addEventListener('change', () => setFile(fileInput.files?.[0]));
+fileInput.addEventListener('change', () => void setFile(fileInput.files?.[0]));
 for (const ev of ['dragenter', 'dragover'] as const) {
   document.addEventListener(ev, (e) => {
     e.preventDefault();
@@ -230,17 +255,8 @@ document.addEventListener('dragleave', (e) => {
 document.addEventListener('drop', (e) => {
   e.preventDefault();
   dropBox.classList.remove('over');
-  setFile(e.dataTransfer?.files[0]);
+  void setFile(e.dataTransfer?.files[0]);
 });
-
-/* ---------- Progreso ---------- */
-
-/** Título, detalle y porcentaje del panel mientras trabaja. Sin porcentaje, la onda brilla. */
-function setStage(title: string, detail: string, percent: number | null) {
-  workTitle.textContent = title;
-  workDetail.textContent = detail;
-  workPercent.textContent = percent == null ? '' : `${Math.floor(percent * 100)}%`;
-}
 
 /* ---------- Transcripción ---------- */
 
@@ -273,55 +289,52 @@ function until<T extends FromWorker['type']>(
 startBtn.addEventListener('click', () => void run());
 
 async function run() {
-  if (!file || !audioPromise || running) return;
+  if (!file || !audioData || running) return;
   running = true;
   exported = false;
   const model = selected;
   const modelInfo = MODELS.find((m) => m.key === model)!;
+  const audio = audioData;
+  audioData = null; // el buffer se entrega al worker y deja de servir aquí
 
-  setState('working');
   errorBox.hidden = true;
   closeEditor();
-  segments = [];
-  segViews.length = 0;
-  currentPara = null;
-  nowEl = null;
-  transcriptEl.innerHTML = '';
-  statsEl.textContent = '';
+  resetText();
 
   try {
-    // 1. El audio ya se empezó a abrir al elegirlo.
-    setStage('Abriendo el audio', '', null);
-    wave.setLoading(true);
-    const audio = await audioPromise;
-    audioPromise = null; // el buffer se entrega al worker y deja de servir aquí
-
-    // 2. Descargar y preparar el modelo (solo si cambió).
+    // 1. Preparar el modelo (solo si cambió). Tres pasos: leer o descargar los
+    //    archivos, cargarlos en la tarjeta gráfica y una primera prueba corta.
     if (!worker || loadedModel !== model) {
+      setState('preparing');
       worker?.terminate();
       worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-      let preparing = await isCached(modelInfo.id);
-      if (preparing) setStage('Preparando el modelo', 'Puede tardar un minuto', null);
-      else setStage('Descargando el modelo', `0 MB de ${modelInfo.size}`, 0);
+      const cached = await isCached(modelInfo.id);
+      const step1 = cached ? 'Leyendo el modelo guardado' : `Descargando el modelo (${modelInfo.size})`;
+      const where = device === 'webgpu' ? 'en la tarjeta gráfica' : 'en memoria';
+      setStage('Preparando el modelo', `1 de 3 · ${step1}`, 0);
       send({ type: 'load', model, device, fp16 });
+      let filesDone = false;
       await until('ready', (msg) => {
-        if (msg.type !== 'download' || preparing) return;
-        if (msg.total > 0 && msg.loaded >= msg.total) {
-          preparing = true;
-          setStage('Preparando el modelo', 'Puede tardar un minuto', null);
-        } else {
-          setStage(
-            'Descargando el modelo',
-            `${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}`,
-            msg.total ? msg.loaded / msg.total : 0,
-          );
+        if (msg.type === 'download' && !filesDone) {
+          if (msg.total > 0 && msg.loaded >= msg.total) {
+            filesDone = true;
+            setStage('Preparando el modelo', `2 de 3 · Cargándolo ${where}`, null);
+          } else {
+            setStage(
+              'Preparando el modelo',
+              `1 de 3 · ${step1}` + (cached ? '' : ` · ${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}`),
+              msg.total ? msg.loaded / msg.total : 0,
+            );
+          }
+        } else if (msg.type === 'status' && msg.text === 'warmup') {
+          setStage('Preparando el modelo', '3 de 3 · Primera prueba', null);
         }
       });
       loadedModel = model;
     }
 
-    // 3. Transcribir. La onda se pinta a medida que avanza.
-    wave.setLoading(false);
+    // 2. Transcribir. La onda se pinta a medida que avanza.
+    setState('working');
     setStage('Transcribiendo', '', 0);
     audioEl.src = URL.createObjectURL(file);
     setPending(0, '');
@@ -334,11 +347,10 @@ async function run() {
       let left = '';
       if (ref && doneWork - ref.work > 20 && totalWork > 0) {
         const rate = (doneWork - ref.work) / ((performance.now() - ref.t) / 1000);
-        left = `quedan ${formatMinutes((totalWork - doneWork) / rate)}`;
+        left = ` · quedan ${formatMinutes((totalWork - doneWork) / rate)}`;
       }
-      setStage('Transcribiendo', left, seconds / duration);
+      setStage('Transcribiendo', `${formatTime(seconds)} de ${formatTime(duration)}${left}`, seconds / duration);
       wave.setProgress(seconds / duration);
-      clockEl.textContent = `${formatTime(seconds)} / ${formatTime(duration)}`;
     };
     send({ type: 'transcribe', audio, batch }, [audio.buffer]);
     const done = await until('done', (msg) => {
@@ -356,9 +368,9 @@ async function run() {
     });
 
     setPending(null, '');
-    wave.setProgress(0);
-    clockEl.textContent = `0:00 / ${formatTime(duration)}`;
     setState('done');
+    wave.setProgress(audioEl.currentTime / duration);
+    clockEl.textContent = `${formatTime(audioEl.currentTime)} / ${formatTime(duration)}`;
     const words = segments.reduce((n, s) => n + s.words.length, 0);
     statsEl.textContent =
       `${words.toLocaleString('es')} palabras · ${formatTime(done.ms / 1000)} de proceso ` +
@@ -377,15 +389,14 @@ async function run() {
   } catch (err) {
     console.error(err);
     setPending(null, '');
-    wave.setLoading(false);
-    showError(err);
     worker?.terminate();
     worker = null;
     loadedModel = null;
     // Para reintentar hay que volver a abrir el audio: el anterior se entregó al worker.
     const f = file;
-    clearFile();
-    if (f) setFile(f);
+    running = false;
+    if (f) await setFile(f);
+    showError(err);
   } finally {
     running = false;
     updateReview();
@@ -420,9 +431,7 @@ newBtn.addEventListener('click', () => {
   if (!exported && !confirm('¿Empezar otra? Esta transcripción se va a borrar.')) return;
   audioEl.pause();
   closeEditor();
-  transcriptEl.innerHTML = '';
-  statsEl.textContent = '';
-  segViews.length = 0;
+  resetText();
   clearFile();
   renderModels();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -430,22 +439,58 @@ newBtn.addEventListener('click', () => {
 
 /* ---------- Reproductor ---------- */
 
-playBtn.addEventListener('click', () => {
+const SPEEDS = [1, 1.25, 1.5, 2];
+
+playBtn.addEventListener('click', togglePlay);
+$('back').addEventListener('click', () => seekBy(-10));
+$('fwd').addEventListener('click', () => seekBy(10));
+speedBtn.addEventListener('click', () => {
+  const next = SPEEDS[(SPEEDS.indexOf(audioEl.playbackRate) + 1) % SPEEDS.length];
+  audioEl.playbackRate = next;
+  speedBtn.textContent = `${String(next).replace('.', ',')}×`;
+});
+
+function togglePlay() {
+  if (!audioEl.src) return;
   if (audioEl.paused) void audioEl.play();
   else audioEl.pause();
+}
+
+function seekBy(s: number) {
+  if (!audioEl.src) return;
+  audioEl.currentTime = Math.max(0, Math.min(duration, audioEl.currentTime + s));
+}
+
+function playFrom(t: number) {
+  audioEl.currentTime = Math.max(0, t - 0.2);
+  void audioEl.play();
+}
+
+// Espacio para reproducir o pausar, flechas para moverse (fuera del recuadro de corrección).
+document.addEventListener('keydown', (e) => {
+  if (!wave.interactive || e.target instanceof HTMLInputElement) return;
+  if (e.key === ' ') {
+    e.preventDefault();
+    togglePlay();
+  } else if (e.key === 'ArrowLeft') seekBy(-5);
+  else if (e.key === 'ArrowRight') seekBy(5);
 });
+
 audioEl.addEventListener('play', () => playBtn.classList.add('playing'));
 audioEl.addEventListener('pause', () => playBtn.classList.remove('playing'));
 audioEl.addEventListener('timeupdate', () => {
-  if (document.body.dataset.state !== 'done') return;
-  wave.setPlayhead(audioEl.currentTime);
-  wave.setProgress(audioEl.currentTime / duration);
-  clockEl.textContent = `${formatTime(audioEl.currentTime)} / ${formatTime(duration)}`;
+  const t = audioEl.currentTime;
+  wave.setPlayhead(t);
+  if (state() === 'done') {
+    wave.setProgress(t / duration);
+    clockEl.textContent = `${formatTime(t)} / ${formatTime(duration)}`;
+  }
+  highlightNow(t);
 });
 wave.onSeek = (t) => playFrom(t);
 wave.onMark = (id) => {
   const w = transcriptEl.querySelector<HTMLElement>(`.w[data-id="${id}"]`);
-  if (w) openEditor(w, false);
+  if (w) openEditor([w], true);
 };
 
 /* ---------- Texto ---------- */
@@ -455,11 +500,21 @@ interface SegView {
   el: HTMLElement;
 }
 const segViews: SegView[] = [];
-let wordId = 0;
 let currentPara: HTMLElement | null = null;
 let paraStart = 0;
-/** Bajo esta probabilidad, la palabra se marca para revisar. */
-const THRESHOLD = 0.5;
+let wordId = 0;
+
+function resetText() {
+  segments = [];
+  segViews.length = 0;
+  currentPara = null;
+  nowEl = null;
+  pendingEl = null;
+  rules.length = 0;
+  transcriptEl.innerHTML = '';
+  statsEl.textContent = '';
+  document.body.classList.remove('has-text');
+}
 
 function appendSegments(newSegments: Segment[]) {
   for (const seg of newSegments) {
@@ -498,42 +553,10 @@ function appendSegments(newSegments: Segment[]) {
     });
     text.append(span);
     segViews.push({ seg, el: span });
+    applyRules([...span.querySelectorAll<HTMLElement>('.w')]);
   }
+  if (segments.length) document.body.classList.add('has-text');
   updateReview();
-}
-
-/**
- * Párrafo gris al final con lo que el modelo está escribiendo en este momento.
- * Con `start` en null se quita.
- */
-let pendingEl: HTMLElement | null = null;
-function setPending(start: number | null, text: string) {
-  if (start == null) {
-    pendingEl?.remove();
-    pendingEl = null;
-    return;
-  }
-  if (!pendingEl) {
-    pendingEl = document.createElement('div');
-    pendingEl.className = 'pending';
-    pendingEl.innerHTML = '<span class="ts"></span><p></p>';
-  }
-  pendingEl.querySelector('.ts')!.textContent = formatTime(start);
-  const p = pendingEl.querySelector('p')!;
-  if (text) {
-    p.className = '';
-    p.textContent = text;
-  } else if (p.className !== 'skeleton') {
-    // Mientras el modelo procesa el tramo y aún no escribe nada.
-    p.className = 'skeleton';
-    p.innerHTML = '<i></i><i></i><i></i>';
-  }
-  transcriptEl.append(pendingEl); // siempre al final
-}
-
-function markWord(w: HTMLElement) {
-  const p = Number(w.dataset.p);
-  w.classList.toggle('doubt', p < THRESHOLD && !w.dataset.checked);
 }
 
 function newParagraph(start: number): HTMLElement {
@@ -553,24 +576,49 @@ function newParagraph(start: number): HTMLElement {
   return para;
 }
 
-/* Clic en una palabra o en la hora: el audio salta a ese momento. */
+/**
+ * Párrafo gris al final con lo que el modelo está escribiendo en este momento, o
+ * líneas de carga mientras procesa. Con `start` en null se quita.
+ */
+let pendingEl: HTMLElement | null = null;
+function setPending(start: number | null, text: string) {
+  if (start == null) {
+    pendingEl?.remove();
+    pendingEl = null;
+    return;
+  }
+  if (!pendingEl) {
+    pendingEl = document.createElement('div');
+    pendingEl.className = 'pending';
+    pendingEl.innerHTML = '<span class="ts"></span><p></p>';
+  }
+  pendingEl.querySelector('.ts')!.textContent = formatTime(start);
+  const p = pendingEl.querySelector('p')!;
+  if (text) {
+    p.className = '';
+    p.textContent = text;
+  } else if (p.className !== 'skeleton') {
+    p.className = 'skeleton';
+    p.innerHTML = '<i></i><i></i><i></i>';
+  }
+  transcriptEl.append(pendingEl); // siempre al final
+  document.body.classList.add('has-text');
+}
+
+/* Clic en una palabra: escucharla y corregirla. Clic en la hora: escuchar desde ahí. */
 transcriptEl.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
+  if (target.classList.contains('w')) {
+    openEditor([target], false);
+    return;
+  }
   const holder = target.closest<HTMLElement>('[data-start]');
-  if (!holder) return;
-  if (target.classList.contains('w')) openEditor(target, false);
-  else playFrom(Number(holder.dataset.start));
+  if (holder && audioEl.src) playFrom(Number(holder.dataset.start));
 });
-
-function playFrom(t: number) {
-  audioEl.currentTime = Math.max(0, t - 0.2);
-  void audioEl.play();
-}
 
 /* Resaltar el tramo que está sonando. */
 let nowEl: HTMLElement | null = null;
-audioEl.addEventListener('timeupdate', () => {
-  const t = audioEl.currentTime;
+function highlightNow(t: number) {
   let lo = 0;
   let hi = segViews.length - 1;
   let found = -1;
@@ -587,12 +635,28 @@ audioEl.addEventListener('timeupdate', () => {
     v?.classList.add('now');
     nowEl = v;
   }
-});
+}
 
-/* ---------- Revisión y corrección ---------- */
+/* ---------- Palabras dudosas ---------- */
 
-let focused: HTMLElement | null = null;
-let reviewing = false;
+/** Bajo esta probabilidad, la palabra se marca para revisar. Se elige con Pocas / Normal / Muchas. */
+let threshold = Number(localStorage.getItem('umbral')) || 0.5;
+
+function markWord(w: HTMLElement) {
+  const p = Number(w.dataset.p);
+  w.classList.toggle('doubt', p < threshold && !w.dataset.checked);
+}
+
+for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-threshold]')) {
+  btn.classList.toggle('on', Number(btn.dataset.threshold) === threshold);
+  btn.addEventListener('click', () => {
+    threshold = Number(btn.dataset.threshold);
+    localStorage.setItem('umbral', String(threshold));
+    for (const b of document.querySelectorAll('[data-threshold]')) b.classList.toggle('on', b === btn);
+    for (const w of transcriptEl.querySelectorAll<HTMLElement>('.w')) markWord(w);
+    updateReview();
+  });
+}
 
 function doubts() {
   return [...transcriptEl.querySelectorAll<HTMLElement>('.w.doubt')];
@@ -602,8 +666,8 @@ function updateReview() {
   const list = doubts();
   const n = list.length;
   reviewCount.innerHTML = n === 0 ? (running ? '' : 'Nada que revisar') : `<b>${n}</b> por revisar`;
-  reviewBtn.hidden = n === 0 || running;
-  // Marcas sobre la onda en el momento de cada palabra dudosa.
+  reviewBtn.hidden = n === 0;
+  // Franja bajo la onda con el momento de cada palabra dudosa.
   wave.setMarks(
     list.map((w) => ({
       id: Number(w.dataset.id),
@@ -612,9 +676,13 @@ function updateReview() {
   );
 }
 
+function words() {
+  return [...transcriptEl.querySelectorAll<HTMLElement>('.w')];
+}
+
 /** La siguiente palabra dudosa después de `from`, dando la vuelta al final. */
 function nextDoubt(from: HTMLElement | null): HTMLElement | null {
-  const all = [...transcriptEl.querySelectorAll<HTMLElement>('.w')];
+  const all = words();
   const start = from ? all.indexOf(from) + 1 : 0;
   for (let i = 0; i < all.length; i++) {
     const w = all[(start + i) % all.length];
@@ -623,32 +691,69 @@ function nextDoubt(from: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-/** Abre el recuadro bajo la palabra para escucharla y corregirla. */
-function openEditor(w: HTMLElement, review: boolean) {
-  focused?.classList.remove('focus');
-  focused = w;
+/* ---------- Corrección ---------- */
+
+/** Palabras que se están corrigiendo (más de una si se unen con «+ palabra»). */
+let range: HTMLElement[] = [];
+let reviewing = false;
+
+/** Texto de una palabra sin signos ni mayúsculas, para comparar. */
+const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const rangeText = (r: HTMLElement[]) => r.map((w) => w.textContent ?? '').join(' ');
+
+/** Todas las otras apariciones de una secuencia de palabras (comparando sin signos). */
+function findSame(target: string[], within: HTMLElement[], except: HTMLElement | null): HTMLElement[][] {
+  const t = target.map(norm);
+  if (!t.length || t.some((x) => !x)) return [];
+  const found: HTMLElement[][] = [];
+  for (let i = 0; i + t.length <= within.length; i++) {
+    let ok = true;
+    for (let k = 0; k < t.length && ok; k++) ok = norm(within[i + k].textContent ?? '') === t[k];
+    if (ok && within[i] !== except) {
+      found.push(within.slice(i, i + t.length));
+      i += t.length - 1;
+    }
+  }
+  return found;
+}
+
+const others = (r: HTMLElement[]) =>
+  findSame(
+    r.map((w) => w.textContent ?? ''),
+    words(),
+    r[0],
+  );
+
+/**
+ * Correcciones que el usuario pidió aplicar en todas partes. Se aplican también al
+ * texto que siga llegando mientras se transcribe.
+ */
+const rules: { from: string[]; to: string }[] = [];
+
+function openEditor(r: HTMLElement[], review: boolean) {
+  for (const w of range) w.classList.remove('focus');
+  range = r;
   reviewing = review;
-  w.classList.add('focus');
-  popInput.value = w.textContent ?? '';
-  updatePopButton();
-  const n = doubts().length;
-  popHint.textContent = review
-    ? `Corrígela si está mal. Enter para seguir · quedan ${n}`
-    : 'Corrígela si está mal. Enter para guardar · Esc para cerrar';
+  for (const w of r) w.classList.add('focus');
+  popInput.value = rangeText(r);
+  popAll.checked = false;
+  updatePop();
   pop.hidden = false;
   placeEditor();
-  w.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  r[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
   setTimeout(placeEditor, 350);
   popInput.focus({ preventScroll: true });
   popInput.select();
-  playWord(w);
+  if (audioEl.src) playWord(r[0]);
 }
 
 function placeEditor() {
-  if (!focused || pop.hidden) return;
-  const r = focused.getBoundingClientRect();
+  if (!range.length || pop.hidden) return;
+  const r = range[range.length - 1].getBoundingClientRect();
+  const first = range[0].getBoundingClientRect();
   const width = pop.offsetWidth;
-  const left = Math.min(Math.max(12, r.left + r.width / 2 - width / 2), window.innerWidth - width - 12);
+  const center = (first.left + r.right) / 2;
+  const left = Math.min(Math.max(12, center - width / 2), window.innerWidth - width - 12);
   pop.style.left = `${left + window.scrollX}px`;
   pop.style.top = `${r.bottom + window.scrollY + 8}px`;
 }
@@ -656,8 +761,8 @@ window.addEventListener('resize', placeEditor);
 
 function closeEditor() {
   pop.hidden = true;
-  focused?.classList.remove('focus');
-  focused = null;
+  for (const w of range) w.classList.remove('focus');
+  range = [];
   reviewing = false;
 }
 
@@ -665,53 +770,126 @@ function playWord(w: HTMLElement) {
   playFrom(Number(w.closest<HTMLElement>('[data-start]')!.dataset.start));
 }
 
-function updatePopButton() {
-  const changed = focused && popInput.value.trim() !== (focused.textContent ?? '').trim();
+/** Ajusta el botón y la opción de cambiar todas según lo escrito. */
+function updatePop() {
+  const changed = popInput.value.trim() !== rangeText(range).trim();
   popOk.textContent = changed ? 'Guardar' : 'Está bien';
+  const count = others(range).length;
+  popAllWrap.hidden = !changed || (count === 0 && !running);
+  popAllText.textContent =
+    count === 0
+      ? 'También en lo que falta transcribir'
+      : (count === 1 ? 'También la otra' : `También las otras ${count}`) + (running ? ' y las que aparezcan' : '');
+  const n = doubts().length;
+  popHint.textContent = reviewing
+    ? `Enter: guardar y seguir · Tab: saltar · Esc: cerrar · quedan ${n}`
+    : 'Enter: guardar · Esc: cerrar';
+}
+
+/** Reemplaza una secuencia de palabras por un texto, respetando sus signos de puntuación si se pide. */
+function replaceRange(r: HTMLElement[], text: string, keepPunctuation: boolean) {
+  const first = r[0];
+  let value = text;
+  if (keepPunctuation) {
+    const lead = (first.textContent ?? '').match(/^[¿¡«("']+/)?.[0] ?? '';
+    const trail = (r[r.length - 1].textContent ?? '').match(/[.,;:!?…»)"']+$/)?.[0] ?? '';
+    value = lead + text + trail;
+  }
+  for (const w of r.slice(1)) removeWord(w);
+  if (value === '') {
+    removeWord(first);
+    return;
+  }
+  first.textContent = value;
+  first.classList.add('edited');
+  first.classList.remove('doubt');
+  first.dataset.checked = '1';
+}
+
+/** Quita una palabra junto con el espacio que la antecede. */
+function removeWord(w: HTMLElement) {
+  const prev = w.previousSibling;
+  if (prev?.nodeType === Node.TEXT_NODE) prev.textContent = prev.textContent!.replace(/\s+$/, '');
+  w.remove();
+}
+
+/** Aplica las correcciones guardadas a las palabras que acaban de llegar. */
+function applyRules(fresh: HTMLElement[]) {
+  if (!rules.length || !fresh.length) return;
+  const all = words();
+  for (const rule of rules) {
+    for (const match of findSame(rule.from, all, null)) {
+      if (match.some((w) => fresh.includes(w) && w.isConnected)) replaceRange(match, rule.to, true);
+    }
+  }
 }
 
 /** Guarda lo escrito (o confirma la palabra) y, si se está revisando, pasa a la siguiente. */
 function confirmWord() {
-  const w = focused;
-  if (!w) return;
+  if (!range.length) return;
+  const original = rangeText(range).trim();
   const value = popInput.value.trim();
-  if (value !== (w.textContent ?? '').trim()) {
-    if (value === '') {
-      // Borrar la palabra junto con el espacio que la antecede.
-      const prev = w.previousSibling;
-      if (prev?.nodeType === Node.TEXT_NODE) prev.textContent = prev.textContent!.replace(/\s+$/, '');
-      w.remove();
-    } else {
-      w.textContent = value;
-      w.classList.add('edited');
+  let after: HTMLElement | null = range[range.length - 1];
+
+  if (value !== original) {
+    if (popAll.checked) {
+      const core = value.replace(/^[¿¡«("']+|[.,;:!?…»)"']+$/g, '');
+      for (const match of others(range)) replaceRange(match, core, true);
+      rules.push({ from: range.map((w) => w.textContent ?? ''), to: core });
+    }
+    after = value === '' ? ((range[0].previousElementSibling as HTMLElement) ?? null) : range[0];
+    replaceRange(range, value, false);
+  } else {
+    for (const w of range) {
+      w.dataset.checked = '1';
+      w.classList.remove('doubt');
     }
   }
-  w.dataset.checked = '1';
-  w.classList.remove('doubt');
   const wasReviewing = reviewing;
   closeEditor();
   updateReview();
-  if (wasReviewing) {
-    const next = nextDoubt(w.isConnected ? w : null);
-    if (next) openEditor(next, true);
-    else audioEl.pause();
-  }
+  if (wasReviewing) goNext(after && after.isConnected ? after : null);
 }
 
-popInput.addEventListener('input', updatePopButton);
+function goNext(from: HTMLElement | null) {
+  const next = nextDoubt(from);
+  if (next) openEditor([next], true);
+  else audioEl.pause();
+}
+
+popInput.addEventListener('input', updatePop);
 popInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     confirmWord();
   } else if (e.key === 'Escape') {
     closeEditor();
+  } else if (e.key === 'Tab' && reviewing) {
+    // Saltar esta palabra sin cambiarla.
+    e.preventDefault();
+    const from = range[range.length - 1];
+    closeEditor();
+    goNext(from);
   }
 });
 popOk.addEventListener('click', confirmWord);
-$('pop-play').addEventListener('click', () => focused && playWord(focused));
+popAll.addEventListener('change', () => popInput.focus());
+$('pop-play').addEventListener('click', () => range.length && playWord(range[0]));
+$('pop-extend').addEventListener('click', () => {
+  // Incluir la palabra siguiente: sirve para unir dos palabras o corregir una frase.
+  const all = words();
+  const next = all[all.indexOf(range[range.length - 1]) + 1];
+  if (!next) return;
+  next.classList.add('focus');
+  range = [...range, next];
+  popInput.value = `${popInput.value.trim()} ${next.textContent ?? ''}`;
+  updatePop();
+  placeEditor();
+  popInput.focus();
+});
 reviewBtn.addEventListener('click', () => {
   const first = nextDoubt(null);
-  if (first) openEditor(first, true);
+  if (first) openEditor([first], true);
 });
 document.addEventListener('pointerdown', (e) => {
   const t = e.target as HTMLElement;
@@ -730,11 +908,12 @@ function plainText(withTimes: boolean): string {
 }
 
 $('copy').addEventListener('click', async (e) => {
-  const btn = e.currentTarget as HTMLButtonElement;
+  const btn = e.currentTarget as HTMLElement;
   await navigator.clipboard.writeText(plainText(false));
   exported = true;
-  btn.textContent = 'Copiado';
-  setTimeout(() => (btn.textContent = 'Copiar'), 1500);
+  btn.querySelector('span')!.textContent = 'Copiado';
+  btn.classList.add('flash');
+  setTimeout(() => btn.classList.remove('flash'), 1500);
 });
 
 $('download').addEventListener('click', () => {
@@ -770,4 +949,5 @@ function formatBytes(b: number): string {
 
 /* ---------- Inicio ---------- */
 
+setState('empty');
 void detectDevice().then(renderModels);

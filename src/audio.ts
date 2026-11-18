@@ -5,8 +5,7 @@ export const SAMPLE_RATE = 16000;
  * Chrome decodifica primero a la frecuencia original y después convierte, así que un
  * audio de una hora puede ocupar más de 1 GB de memoria por un momento.
  */
-export async function decodeAudio(file: File): Promise<Float32Array> {
-  const buffer = await file.arrayBuffer();
+export async function decodeAudio(buffer: ArrayBuffer): Promise<Float32Array> {
   const ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
   try {
     const decoded = await ctx.decodeAudioData(buffer);
@@ -22,6 +21,21 @@ export async function decodeAudio(file: File): Promise<Float32Array> {
   } finally {
     void ctx.close();
   }
+}
+
+/** Lee el archivo completo avisando el avance (0 a 1). Con archivos grandes tarda unos segundos. */
+export async function readFile(file: File, onProgress: (fraction: number) => void): Promise<ArrayBuffer> {
+  const out = new Uint8Array(file.size);
+  const reader = file.stream().getReader();
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    out.set(value, loaded);
+    loaded += value.length;
+    onProgress(file.size ? loaded / file.size : 1);
+  }
+  return out.buffer;
 }
 
 export interface Chunk {

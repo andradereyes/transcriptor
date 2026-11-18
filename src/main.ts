@@ -16,17 +16,18 @@ const workDetail = $<HTMLElement>('work-detail');
 const workPercent = $<HTMLElement>('work-percent');
 const barEl = $<HTMLElement>('bar');
 const barFill = $<HTMLElement>('bar-fill');
-const liveEl = $<HTMLElement>('live');
 const errorBox = $<HTMLElement>('error');
 const result = $<HTMLElement>('result');
 const audioEl = $<HTMLAudioElement>('audio');
 const transcriptEl = $<HTMLElement>('transcript');
 const statsEl = $<HTMLElement>('stats');
-const reviewText = $<HTMLElement>('review-text');
+const reviewCount = $<HTMLElement>('review-count');
+const reviewBtn = $<HTMLButtonElement>('review');
+const pop = $<HTMLElement>('pop');
+const popInput = $<HTMLInputElement>('pop-input');
+const popOk = $<HTMLButtonElement>('pop-ok');
+const popHint = $<HTMLElement>('pop-hint');
 const newBtn = $<HTMLButtonElement>('new');
-
-const CHECK_ICON =
-  '<svg viewBox="0 0 24 24"><path d="M9.5 16.2 5.3 12a1 1 0 1 0-1.4 1.4l4.9 4.9a1 1 0 0 0 1.4 0L20.1 8.4A1 1 0 1 0 18.7 7l-9.2 9.2Z"/></svg>';
 
 let file: File | null = null;
 let device: 'webgpu' | 'wasm' = 'wasm';
@@ -60,39 +61,81 @@ function renderModels() {
 
   modelsBox.innerHTML = '';
   for (const m of MODELS) {
-    const chip = document.createElement('button');
-    chip.className = 'chip';
-    chip.setAttribute('role', 'radio');
-    chip.dataset.key = m.key;
-    chip.innerHTML = `<span class="label">${m.name}</span><span class="meta">${m.size}</span>`;
-    chip.addEventListener('click', () => {
+    const el = document.createElement('div');
+    el.className = 'model';
+    el.tabIndex = 0;
+    el.setAttribute('role', 'radio');
+    el.dataset.key = m.key;
+    el.innerHTML = `<span class="label">${m.name}</span><span class="meta">${m.size}</span>`;
+    const choose = () => {
       selected = m.key;
       localStorage.setItem('modelo', m.key);
-      updateChips();
+      updateModels();
+    };
+    el.addEventListener('click', choose);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        choose();
+      }
     });
-    modelsBox.append(chip);
-    void isCached(m.id).then((yes) => {
-      if (yes) chip.querySelector('.meta')!.innerHTML = `${CHECK_ICON} Descargado`;
-    });
+    modelsBox.append(el);
+    void refreshModelMeta(el, m.id, m.size);
   }
-  updateChips();
+  updateModels();
 }
 
-function updateChips() {
-  for (const chip of modelsBox.querySelectorAll<HTMLElement>('.chip')) {
-    const on = chip.dataset.key === selected;
-    chip.classList.toggle('on', on);
-    chip.setAttribute('aria-checked', String(on));
+/** Muestra el tamaño del modelo o, si ya está descargado, «Descargado · Borrar». */
+async function refreshModelMeta(el: HTMLElement, id: string, size: string) {
+  const meta = el.querySelector<HTMLElement>('.meta')!;
+  if (!(await isCached(id))) {
+    meta.textContent = size;
+    return;
   }
+  meta.textContent = 'Descargado';
+  const del = document.createElement('button');
+  del.className = 'del';
+  del.textContent = 'Borrar';
+  del.title = `Libera ${size}`;
+  del.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!confirm(`¿Borrar este modelo? Libera ${size}. Se vuelve a descargar si lo usas otra vez.`)) return;
+    await deleteModel(id);
+    await refreshModelMeta(el, id, size);
+  });
+  meta.append(del);
+}
+
+function updateModels() {
+  for (const el of modelsBox.querySelectorAll<HTMLElement>('.model')) {
+    const on = el.dataset.key === selected;
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-checked', String(on));
+  }
+}
+
+/** Transformers.js guarda los archivos en la caché del navegador, con la URL de Hugging Face. */
+function isModelUrl(url: string, id: string) {
+  return url.includes(`/${id}/resolve/`);
 }
 
 async function isCached(id: string): Promise<boolean> {
   try {
     const cache = await caches.open('transformers-cache');
     const keys = await cache.keys();
-    return keys.some((r) => r.url.includes(`${id}/`) && r.url.includes('encoder_model'));
+    return keys.some((r) => isModelUrl(r.url, id) && r.url.includes('encoder_model'));
   } catch {
     return false;
+  }
+}
+
+async function deleteModel(id: string) {
+  const cache = await caches.open('transformers-cache');
+  for (const r of await cache.keys()) if (isModelUrl(r.url, id)) await cache.delete(r);
+  if (loadedModel && MODELS.find((m) => m.key === loadedModel)?.id === id) {
+    worker?.terminate();
+    worker = null;
+    loadedModel = null;
   }
 }
 
@@ -190,7 +233,7 @@ async function run() {
   result.hidden = true;
   newBtn.hidden = true;
   working.hidden = false;
-  liveEl.hidden = true;
+  closeEditor();
   segments = [];
   segViews.length = 0;
   currentPara = null;
@@ -214,14 +257,14 @@ async function run() {
       worker?.terminate();
       worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
       let preparing = await isCached(modelInfo.id);
-      if (preparing) setStage('Preparando', 'Puede tardar un minuto', null);
+      if (preparing) setStage('Preparando el modelo', 'Puede tardar un minuto', null);
       else setStage('Descargando el modelo', `0 MB de ${modelInfo.size}`, 0);
       send({ type: 'load', model, device, fp16 });
       const ready = await until('ready', (msg) => {
         if (msg.type !== 'download' || preparing) return;
         if (msg.total > 0 && msg.loaded >= msg.total) {
           preparing = true;
-          setStage('Preparando', 'Puede tardar un minuto', null);
+          setStage('Preparando el modelo', 'Puede tardar un minuto', null);
         } else {
           setStage(
             'Descargando el modelo',
@@ -237,6 +280,7 @@ async function run() {
     // 3. Transcribir.
     setStage('Transcribiendo', `0:00 de ${formatTime(duration)}`, 0);
     result.hidden = false;
+    setPending(0, '');
     audioEl.src = URL.createObjectURL(file);
     let lastDone = 0;
     let totalWork = 0;
@@ -259,15 +303,15 @@ async function run() {
         totalWork = msg.totalWork;
         if (!ref && msg.doneWork > 0) ref = { t: performance.now(), work: msg.doneWork };
         showProgress(msg.doneSeconds, msg.doneWork);
-        liveEl.hidden = true;
+        setPending(msg.doneSeconds < duration ? msg.doneSeconds : null, '');
       } else if (msg.type === 'live') {
         showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
-        liveEl.hidden = !msg.text.trim();
-        liveEl.textContent = '…' + msg.text.trim().slice(-160);
+        setPending(lastDone, msg.text.trim());
       }
     });
 
     working.hidden = true;
+    setPending(null, '');
     newBtn.hidden = false;
     const words = segments.reduce((n, s) => n + s.words.length, 0);
     const speed = duration / (done.ms / 1000);
@@ -290,6 +334,7 @@ async function run() {
   } catch (err) {
     console.error(err);
     working.hidden = true;
+    setPending(null, '');
     setup.hidden = false;
     errorBox.hidden = false;
     $('error-text').textContent = explainError(err);
@@ -298,6 +343,7 @@ async function run() {
     loadedModel = null;
   } finally {
     running = false;
+    updateReview();
   }
 }
 
@@ -323,9 +369,11 @@ window.addEventListener('beforeunload', (e) => {
 newBtn.addEventListener('click', () => {
   if (!exported && !confirm('¿Empezar otra? Esta transcripción se va a borrar.')) return;
   audioEl.pause();
+  closeEditor();
   result.hidden = true;
   setup.hidden = false;
   clearFile();
+  renderModels();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 
@@ -338,7 +386,8 @@ interface SegView {
 const segViews: SegView[] = [];
 let currentPara: HTMLElement | null = null;
 let paraStart = 0;
-let threshold = 0.5;
+/** Bajo esta probabilidad, la palabra se marca para revisar. */
+const THRESHOLD = 0.5;
 
 function appendSegments(newSegments: Segment[]) {
   for (const seg of newSegments) {
@@ -380,11 +429,38 @@ function appendSegments(newSegments: Segment[]) {
   updateReview();
 }
 
+/**
+ * Párrafo gris al final con lo que el modelo está escribiendo en este momento.
+ * Con `start` en null se quita.
+ */
+let pendingEl: HTMLElement | null = null;
+function setPending(start: number | null, text: string) {
+  if (start == null) {
+    pendingEl?.remove();
+    pendingEl = null;
+    return;
+  }
+  if (!pendingEl) {
+    pendingEl = document.createElement('div');
+    pendingEl.className = 'pending';
+    pendingEl.innerHTML = '<span class="ts"></span><p></p>';
+  }
+  pendingEl.querySelector('.ts')!.textContent = formatTime(start);
+  const p = pendingEl.querySelector('p')!;
+  if (text) {
+    p.className = '';
+    p.textContent = text;
+  } else if (p.className !== 'skeleton') {
+    // Mientras el modelo procesa el tramo y aún no escribe nada.
+    p.className = 'skeleton';
+    p.innerHTML = '<i></i><i></i><i></i>';
+  }
+  transcriptEl.append(pendingEl); // siempre al final
+}
+
 function markWord(w: HTMLElement) {
   const p = Number(w.dataset.p);
-  const doubt = p < threshold;
-  w.classList.toggle('doubt', doubt);
-  w.title = doubt ? 'Puede estar mal oída' : '';
+  w.classList.toggle('doubt', p < THRESHOLD && !w.dataset.checked);
 }
 
 function newParagraph(start: number): HTMLElement {
@@ -399,7 +475,8 @@ function newParagraph(start: number): HTMLElement {
   body.className = 'para-text';
   body.append(document.createElement('p'));
   para.append(ts, body);
-  transcriptEl.append(para);
+  if (pendingEl) pendingEl.before(para);
+  else transcriptEl.append(para);
   return para;
 }
 
@@ -408,8 +485,8 @@ transcriptEl.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
   const holder = target.closest<HTMLElement>('[data-start]');
   if (!holder) return;
-  if (target.classList.contains('w')) focusWord(target, false);
-  playFrom(Number(holder.dataset.start));
+  if (target.classList.contains('w')) openEditor(target, false);
+  else playFrom(Number(holder.dataset.start));
 });
 
 function playFrom(t: number) {
@@ -439,63 +516,131 @@ audioEl.addEventListener('timeupdate', () => {
   }
 });
 
-/* ---------- Revisión de palabras dudosas ---------- */
+/* ---------- Revisión y corrección ---------- */
 
 let focused: HTMLElement | null = null;
+let reviewing = false;
 
 function doubts() {
   return [...transcriptEl.querySelectorAll<HTMLElement>('.w.doubt')];
 }
 
 function updateReview() {
-  const list = doubts();
-  const n = list.length;
-  const pos = focused ? list.indexOf(focused) : -1;
-  if (n === 0) {
-    reviewText.textContent = running ? '' : 'Nada que revisar';
-  } else {
-    reviewText.innerHTML =
-      `<strong>${n} por revisar</strong>` + (pos >= 0 ? ` · ${pos + 1} de ${n}` : '');
+  const n = doubts().length;
+  reviewCount.innerHTML =
+    n === 0
+      ? running
+        ? ''
+        : 'Sin palabras dudosas'
+      : `<span class="swatch">${n}</span> ${n === 1 ? 'palabra dudosa' : 'palabras dudosas'}`;
+  reviewBtn.hidden = n === 0 || running;
+}
+
+/** La siguiente palabra dudosa después de `from`, dando la vuelta al final. */
+function nextDoubt(from: HTMLElement | null): HTMLElement | null {
+  const all = [...transcriptEl.querySelectorAll<HTMLElement>('.w')];
+  const start = from ? all.indexOf(from) + 1 : 0;
+  for (let i = 0; i < all.length; i++) {
+    const w = all[(start + i) % all.length];
+    if (w.classList.contains('doubt') && w !== from) return w;
   }
-  reviewText.title = 'Subrayadas: palabras que el modelo no está seguro de haber oído bien';
-  $<HTMLButtonElement>('next-doubt').disabled = n === 0;
-  $<HTMLButtonElement>('prev-doubt').disabled = n === 0;
+  return null;
 }
 
-function focusWord(w: HTMLElement, scroll = true) {
+/** Abre el recuadro bajo la palabra para escucharla y corregirla. */
+function openEditor(w: HTMLElement, review: boolean) {
   focused?.classList.remove('focus');
-  w.classList.add('focus');
   focused = w;
-  if (scroll) w.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  updateReview();
+  reviewing = review;
+  w.classList.add('focus');
+  popInput.value = w.textContent ?? '';
+  updatePopButton();
+  const n = doubts().length;
+  popHint.textContent = review
+    ? `Corrígela si está mal. Enter para seguir · quedan ${n}`
+    : 'Corrígela si está mal. Enter para guardar · Esc para cerrar';
+  pop.hidden = false;
+  placeEditor();
+  w.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  setTimeout(placeEditor, 350);
+  popInput.focus({ preventScroll: true });
+  popInput.select();
+  playWord(w);
 }
 
-function step(dir: 1 | -1) {
-  const list = doubts();
-  if (list.length === 0) return;
-  let idx = focused ? list.indexOf(focused) : -1;
-  if (idx === -1 && dir === -1) idx = 0;
-  const next = list[(idx + dir + list.length) % list.length];
-  focusWord(next);
-  playFrom(Number(next.closest<HTMLElement>('[data-start]')!.dataset.start));
+function placeEditor() {
+  if (!focused || pop.hidden) return;
+  const r = focused.getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const left = Math.min(Math.max(12, r.left + r.width / 2 - width / 2), window.innerWidth - width - 12);
+  pop.style.left = `${left + window.scrollX}px`;
+  pop.style.top = `${r.bottom + window.scrollY + 8}px`;
+}
+window.addEventListener('resize', placeEditor);
+
+function closeEditor() {
+  pop.hidden = true;
+  focused?.classList.remove('focus');
+  focused = null;
+  reviewing = false;
 }
 
-$('next-doubt').addEventListener('click', () => step(1));
-$('prev-doubt').addEventListener('click', () => step(-1));
+function playWord(w: HTMLElement) {
+  playFrom(Number(w.closest<HTMLElement>('[data-start]')!.dataset.start));
+}
 
-/* Cuántas palabras marcar. */
-for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-threshold]')) {
-  btn.addEventListener('click', () => {
-    threshold = Number(btn.dataset.threshold);
-    for (const b of document.querySelectorAll('[data-threshold]')) b.classList.toggle('on', b === btn);
-    for (const w of transcriptEl.querySelectorAll<HTMLElement>('.w')) markWord(w);
-    if (focused && !focused.classList.contains('doubt')) {
-      focused.classList.remove('focus');
-      focused = null;
+function updatePopButton() {
+  const changed = focused && popInput.value.trim() !== (focused.textContent ?? '').trim();
+  popOk.textContent = changed ? 'Guardar' : 'Está bien';
+}
+
+/** Guarda lo escrito (o confirma la palabra) y, si se está revisando, pasa a la siguiente. */
+function confirmWord() {
+  const w = focused;
+  if (!w) return;
+  const value = popInput.value.trim();
+  if (value !== (w.textContent ?? '').trim()) {
+    if (value === '') {
+      // Borrar la palabra junto con el espacio que la antecede.
+      const prev = w.previousSibling;
+      if (prev?.nodeType === Node.TEXT_NODE) prev.textContent = prev.textContent!.replace(/\s+$/, '');
+      w.remove();
+    } else {
+      w.textContent = value;
+      w.classList.add('edited');
     }
-    updateReview();
-  });
+  }
+  w.dataset.checked = '1';
+  w.classList.remove('doubt');
+  const wasReviewing = reviewing;
+  closeEditor();
+  updateReview();
+  if (wasReviewing) {
+    const next = nextDoubt(w.isConnected ? w : null);
+    if (next) openEditor(next, true);
+    else audioEl.pause();
+  }
 }
+
+popInput.addEventListener('input', updatePopButton);
+popInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    confirmWord();
+  } else if (e.key === 'Escape') {
+    closeEditor();
+  }
+});
+popOk.addEventListener('click', confirmWord);
+$('pop-play').addEventListener('click', () => focused && playWord(focused));
+reviewBtn.addEventListener('click', () => {
+  const first = nextDoubt(null);
+  if (first) openEditor(first, true);
+});
+document.addEventListener('pointerdown', (e) => {
+  const t = e.target as HTMLElement;
+  if (!pop.hidden && !pop.contains(t) && !t.classList.contains('w')) closeEditor();
+});
 
 /* ---------- Copiar y descargar ---------- */
 
@@ -512,9 +657,8 @@ $('copy').addEventListener('click', async (e) => {
   const btn = e.currentTarget as HTMLButtonElement;
   await navigator.clipboard.writeText(plainText(false));
   exported = true;
-  const label = btn.querySelector('span')!;
-  label.textContent = 'Copiado';
-  setTimeout(() => (label.textContent = 'Copiar'), 1500);
+  btn.textContent = 'Copiado';
+  setTimeout(() => (btn.textContent = 'Copiar'), 1500);
 });
 
 $('download').addEventListener('click', () => {

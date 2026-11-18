@@ -16,6 +16,15 @@
         <div class="stage-top">
           <img class="logo" src="/favicon.svg" alt="Transcriptor" width="26" height="26" />
           <label class="file-name" id="file-name" for="file" title="Cambiar audio"></label>
+          <span class="zoom" id="zoom">
+            <span class="zoom-range" id="zoom-range"></span>
+            <button class="zoom-btn" id="zoom-out" title="Alejar" aria-label="Alejar">
+              <svg viewBox="0 0 24 24"><path d="M5 11h14a1 1 0 1 1 0 2H5a1 1 0 1 1 0-2Z"/></svg>
+            </button>
+            <button class="zoom-btn" id="zoom-in" title="Acercar (también con pellizco o Ctrl + rueda)" aria-label="Acercar">
+              <svg viewBox="0 0 24 24"><path d="M12 4a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5a1 1 0 0 1 1-1Z"/></svg>
+            </button>
+          </span>
           <span class="clock" id="clock"></span>
         </div>
 

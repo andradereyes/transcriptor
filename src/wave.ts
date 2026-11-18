@@ -1,19 +1,22 @@
 /**
  * Forma de onda del audio dibujada en un canvas. Sirve de barra de progreso mientras
- * se transcribe y de reproductor: clic para saltar a ese momento. Bajo la onda hay
- * una franja con las palabras dudosas.
+ * se transcribe y de reproductor: clic para saltar a ese momento. Se puede acercar
+ * (zoom) y mover. Bajo la onda hay una franja con las palabras dudosas.
  */
 
-/** Calcula `n` picos (0 a 1) a partir del audio, para dibujar la onda. */
-export function computePeaks(audio: Float32Array, n = 1200): Float32Array {
+/** Picos por segundo que se guardan del audio. Alcanza para acercarse a unos pocos segundos. */
+export const PEAKS_PER_SECOND = 50;
+
+/** Calcula los picos (0 a 1) del audio, `PEAKS_PER_SECOND` por segundo. */
+export function computePeaks(audio: Float32Array, sampleRate = 16000): Float32Array {
+  const n = Math.max(1, Math.ceil((audio.length / sampleRate) * PEAKS_PER_SECOND));
   const peaks = new Float32Array(n);
   const step = audio.length / n;
   for (let i = 0; i < n; i++) {
     const from = Math.floor(i * step);
     const to = Math.min(audio.length, Math.floor((i + 1) * step));
     let max = 0;
-    // Con audios largos basta mirar una muestra de cada 8.
-    for (let j = from; j < to; j += 8) {
+    for (let j = from; j < to; j += 4) {
       const v = Math.abs(audio[j]);
       if (v > max) max = v;
     }
@@ -34,12 +37,25 @@ export interface Mark {
 
 /**
  * Animaciones:
- * - 'live': una onda inventada que avanza, como audio en vivo (sin archivo o abriéndolo).
- * - 'swell': la onda real ondula suave (preparando el modelo).
+ * - 'lava': manchas lentas que se juntan y se separan, como una lámpara de lava
+ *   (sin archivo o mientras se abre).
+ * - 'swell': la onda real con esas mismas manchas pasando por encima (preparando el modelo).
  */
-export type Motion = 'live' | 'swell' | null;
+export type Motion = 'lava' | 'swell' | null;
 
 const LANE = 10; // alto de la franja de palabras dudosas
+const MIN_SPAN = 4; // segundos visibles con el máximo acercamiento
+
+/* Ruido suave en una dimensión: valores al azar en puntos enteros, unidos con curvas. */
+const LATTICE = Float32Array.from({ length: 512 }, () => Math.random());
+function noise(x: number): number {
+  const i = Math.floor(x);
+  const f = x - i;
+  const a = LATTICE[i & 511];
+  const b = LATTICE[(i + 1) & 511];
+  const s = f * f * (3 - 2 * f);
+  return a + (b - a) * s;
+}
 
 export class Waveform {
   private ctx: CanvasRenderingContext2D;
@@ -52,23 +68,27 @@ export class Waveform {
   private raf = 0;
   private t = 0;
   private reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** Parte visible, en segundos. */
+  private view = { start: 0, end: 0 };
+  private pointers = new Map<number, { x: number; startX: number }>();
+  private dragged = false;
+  private pinch: { dist: number; span: number; anchor: number } | null = null;
 
   onSeek: (seconds: number) => void = () => {};
   onMark: (id: number) => void = () => {};
-  /** Se puede hacer clic cuando el audio ya se puede escuchar. */
+  /** Avisa cuando cambia la parte visible. */
+  onView: (start: number, end: number, zoomed: boolean) => void = () => {};
+  /** Se puede hacer clic, acercar y mover cuando el audio ya se puede escuchar. */
   interactive = false;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
     new ResizeObserver(() => this.draw()).observe(canvas);
-    canvas.addEventListener('click', (e) => this.click(e));
-    canvas.addEventListener('mousemove', (e) => {
-      if (!this.interactive || !this.duration) {
-        canvas.style.cursor = '';
-        return;
-      }
-      canvas.style.cursor = this.markAt(e) ? 'pointer' : 'col-resize';
-    });
+    canvas.addEventListener('pointerdown', (e) => this.down(e));
+    canvas.addEventListener('pointermove', (e) => this.move(e));
+    canvas.addEventListener('pointerup', (e) => this.up(e));
+    canvas.addEventListener('pointercancel', (e) => this.pointers.delete(e.pointerId));
+    canvas.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
   }
 
   set(peaks: Float32Array | null, duration: number) {
@@ -77,6 +97,8 @@ export class Waveform {
     this.progress = 0;
     this.playhead = null;
     this.marks = [];
+    this.view = { start: 0, end: duration };
+    this.emitView();
     this.draw();
   }
 
@@ -85,8 +107,15 @@ export class Waveform {
     this.draw();
   }
 
-  setPlayhead(seconds: number | null) {
+  /** Mueve el cabezal. Si se está acercado y el audio sale de la vista, la vista lo sigue. */
+  setPlayhead(seconds: number | null, follow = false) {
     this.playhead = seconds;
+    if (follow && seconds != null && this.zoomed) {
+      const span = this.span;
+      if (seconds > this.view.end - span * 0.05 || seconds < this.view.start) {
+        this.setView(seconds - span * 0.1, span);
+      }
+    }
     this.draw();
   }
 
@@ -109,16 +138,143 @@ export class Waveform {
     } else this.draw();
   }
 
+  /* ---------- Acercar y mover ---------- */
+
+  get span() {
+    return this.view.end - this.view.start;
+  }
+
+  get zoomed() {
+    return this.duration > 0 && this.span < this.duration - 0.01;
+  }
+
+  /** Acerca (factor > 1) o aleja (factor < 1) manteniendo fijo el instante `anchor`. */
+  zoom(factor: number, anchor?: number) {
+    if (!this.duration) return;
+    const span = Math.min(this.duration, Math.max(MIN_SPAN, this.span / factor));
+    const a = anchor ?? (this.playhead != null && this.playhead >= this.view.start && this.playhead <= this.view.end
+      ? this.playhead
+      : this.view.start + this.span / 2);
+    const rel = (a - this.view.start) / this.span;
+    this.setView(a - rel * span, span);
+  }
+
+  /** Muestra un instante con el acercamiento actual (o con `span` segundos). */
+  reveal(seconds: number, span = this.span) {
+    if (seconds >= this.view.start && seconds <= this.view.end && span === this.span) return;
+    this.setView(seconds - span / 2, span);
+  }
+
+  private setView(start: number, span: number) {
+    span = Math.min(this.duration, Math.max(MIN_SPAN, span));
+    start = Math.max(0, Math.min(this.duration - span, start));
+    this.view = { start, end: start + span };
+    this.emitView();
+    this.draw();
+  }
+
+  private emitView() {
+    this.onView(this.view.start, this.view.end, this.zoomed);
+  }
+
+  private timeAt(clientX: number) {
+    const r = this.canvas.getBoundingClientRect();
+    return this.view.start + ((clientX - r.left) / r.width) * this.span;
+  }
+
+  private down(e: PointerEvent) {
+    if (!this.interactive || !this.duration) return;
+    this.canvas.setPointerCapture(e.pointerId);
+    this.pointers.set(e.pointerId, { x: e.clientX, startX: e.clientX });
+    this.dragged = false;
+    if (this.pointers.size === 2) {
+      const [p, q] = [...this.pointers.values()];
+      this.pinch = { dist: Math.abs(p.x - q.x) || 1, span: this.span, anchor: this.timeAt((p.x + q.x) / 2) };
+    }
+  }
+
+  private move(e: PointerEvent) {
+    if (!this.interactive || !this.duration) return;
+    const p = this.pointers.get(e.pointerId);
+    if (!p) {
+      this.canvas.style.cursor = this.markAt(e) ? 'pointer' : this.zoomed ? 'grab' : 'col-resize';
+      return;
+    }
+    const dx = e.clientX - p.x;
+    p.x = e.clientX;
+    if (this.pinch && this.pointers.size === 2) {
+      // Pellizco con dos dedos: acercar o alejar.
+      const [a, b] = [...this.pointers.values()];
+      const dist = Math.abs(a.x - b.x) || 1;
+      const span = this.pinch.span * (this.pinch.dist / dist);
+      const rel = (this.pinch.anchor - this.view.start) / this.span;
+      this.setView(this.pinch.anchor - rel * span, span);
+      this.dragged = true;
+      return;
+    }
+    if (Math.abs(e.clientX - p.startX) > 4) this.dragged = true;
+    if (this.dragged && this.zoomed) {
+      // Arrastrar: mover la vista.
+      const r = this.canvas.getBoundingClientRect();
+      this.setView(this.view.start - (dx / r.width) * this.span, this.span);
+      this.canvas.style.cursor = 'grabbing';
+    }
+  }
+
+  private up(e: PointerEvent) {
+    const had = this.pointers.delete(e.pointerId);
+    if (this.pointers.size < 2) this.pinch = null;
+    if (!had || this.dragged || this.pointers.size > 0) return;
+    const m = this.markAt(e);
+    if (m) this.onMark(m.id);
+    else this.onSeek(this.timeAt(e.clientX));
+  }
+
+  private wheel(e: WheelEvent) {
+    if (!this.interactive || !this.duration) return;
+    if (e.ctrlKey || e.metaKey) {
+      // Pellizco en el trackpad o Ctrl + rueda: acercar o alejar donde está el mouse.
+      e.preventDefault();
+      this.zoom(Math.exp(-e.deltaY * 0.01), this.timeAt(e.clientX));
+    } else if (this.zoomed && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      // Desplazamiento horizontal: mover la vista.
+      e.preventDefault();
+      const r = this.canvas.getBoundingClientRect();
+      this.setView(this.view.start + (e.deltaX / r.width) * this.span, this.span);
+    }
+  }
+
+  /* ---------- Dibujo ---------- */
+
   private color(name: string) {
     return getComputedStyle(this.canvas).getPropertyValue(name).trim();
   }
 
-  /** Altura (0 a 1) de una onda inventada que avanza: suma de ondas lentas y rápidas. */
-  private liveValue(i: number) {
-    const x = i * 0.18 - this.t * (this.reduced ? 0.6 : 3.2);
-    const slow = 0.5 + 0.5 * Math.sin(x * 0.23) * Math.sin(x * 0.051 + 1.3);
-    const fast = 0.55 + 0.45 * Math.sin(x * 1.7 + Math.sin(x * 0.37) * 2);
-    return 0.08 + 0.62 * slow * fast;
+  /**
+   * Campo de lava (0 a 1) en la barra `i`: dos capas de manchas grandes que se mueven
+   * lento en sentidos opuestos y se suman, más un poco de detalle fino.
+   */
+  private lava(i: number) {
+    const t = this.t * (this.reduced ? 0.25 : 1);
+    // Dos capas de manchas que se mueven en sentidos opuestos. Donde se superponen
+    // aparece una gota; donde no, queda casi plano.
+    const a = noise(i * 0.085 + t * 0.16);
+    const b = noise(i * 0.06 - t * 0.11 + 97);
+    const e = Math.min(1, Math.max(0, ((a + b) / 2 - 0.47) / 0.22));
+    const dome = Math.sqrt(e * (2 - e)); // borde redondeado, como una gota
+    // Cada gota tiene su propia altura, que también cambia lento.
+    const height = 0.35 + 0.65 * noise(i * 0.025 + t * 0.05 + 500);
+    return dome * height;
+  }
+
+  /** Pico más alto entre dos instantes, usando los picos guardados. */
+  private peakBetween(t0: number, t1: number) {
+    const p = this.peaks!;
+    const i0 = Math.floor(t0 * PEAKS_PER_SECOND);
+    const i1 = Math.max(i0 + 1, Math.ceil(t1 * PEAKS_PER_SECOND));
+    let max = 0;
+    for (let i = i0; i < i1 && i < p.length; i++) if (p[i] > max) max = p[i];
+    return max;
   }
 
   private draw() {
@@ -139,52 +295,53 @@ export class Waveform {
     const bar = 2;
     const gap = 1.5;
     const count = Math.floor(w / (bar + gap));
-
+    const { start } = this.view;
+    const span = this.span || 1;
     const idle = this.color('--wave-idle');
     const done = this.color('--wave-done');
 
     for (let i = 0; i < count; i++) {
       const x = i * (bar + gap);
-      const f = i / count;
+      const t0 = start + (i / count) * span;
+      const t1 = start + ((i + 1) / count) * span;
       let v: number;
-      if (this.motion === 'live' || !this.peaks) {
-        v = this.motion === 'live' ? this.liveValue(i) : 0.05;
+      if (this.motion === 'lava' || !this.peaks) {
+        v = this.motion === 'lava' ? 0.04 + 0.8 * this.lava(i) : 0.05;
       } else {
-        v = Math.max(0.04, this.peaks[Math.floor(f * this.peaks.length)]);
-        if (this.motion === 'swell') {
-          v *= 0.72 + 0.28 * Math.sin(f * 14 - this.t * (this.reduced ? 0.8 : 2.6));
-        }
+        v = Math.max(0.04, this.peakBetween(t0, t1));
+        if (this.motion === 'swell') v *= 0.35 + 0.65 * this.lava(i);
       }
-      const bh = Math.max(1.5, v * (mid - 2));
-      ctx.fillStyle = f < this.progress ? done : idle;
+      const bh = Math.max(1.5, Math.min(1, v) * (mid - 2));
+      ctx.fillStyle = this.duration && t0 / this.duration < this.progress ? done : idle;
       ctx.fillRect(x, mid - bh, bar, bh * 2);
     }
 
-    // Franja de palabras dudosas: una rayita por palabra. Muchas juntas se ven como una mancha.
+    const toX = (sec: number) => ((sec - start) / span) * w;
+
+    // Franja de palabras dudosas: una rayita por palabra.
     if (this.duration && this.marks.length) {
       ctx.fillStyle = this.color('--tick');
       const y = h - LANE;
       for (const m of this.marks) {
-        const x = (m.time / this.duration) * w;
-        ctx.fillRect(Math.round(x) - 1, y, 2, LANE);
+        if (m.time < start - 1 || m.time > this.view.end + 1) continue;
+        ctx.fillRect(Math.round(toX(m.time)) - 1, y, 2, LANE);
       }
     }
 
     // Cabezal de reproducción.
-    if (this.duration && this.playhead != null) {
-      const x = (this.playhead / this.duration) * w;
+    if (this.duration && this.playhead != null && this.playhead >= start && this.playhead <= this.view.end) {
       ctx.fillStyle = this.color('--playhead');
-      ctx.fillRect(Math.round(x) - 1, 0, 2, waveH);
+      ctx.fillRect(Math.round(toX(this.playhead)) - 1, 0, 2, waveH);
     }
   }
 
   /** La palabra dudosa más cercana si el clic fue en la franja de abajo. */
   private markAt(e: MouseEvent): Mark | null {
     const r = this.canvas.getBoundingClientRect();
-    if (e.clientY - r.top < r.height - LANE - 8 || !this.marks.length) return null;
-    const t = ((e.clientX - r.left) / r.width) * this.duration;
+    if (e.clientY - r.top < r.height - LANE - 10 || !this.marks.length) return null;
+    const t = this.timeAt(e.clientX);
     let best: Mark | null = null;
-    let bestD = (10 / r.width) * this.duration; // hasta 10 px de distancia
+    let bestD = (10 / r.width) * this.span; // hasta 10 px de distancia
     for (const m of this.marks) {
       const d = Math.abs(m.time - t);
       if (d < bestD) {
@@ -193,16 +350,5 @@ export class Waveform {
       }
     }
     return best;
-  }
-
-  private click(e: MouseEvent) {
-    if (!this.interactive || !this.duration) return;
-    const m = this.markAt(e);
-    if (m) {
-      this.onMark(m.id);
-      return;
-    }
-    const r = this.canvas.getBoundingClientRect();
-    this.onSeek(((e.clientX - r.left) / r.width) * this.duration);
   }
 }

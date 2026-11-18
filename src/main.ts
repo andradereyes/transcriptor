@@ -1,7 +1,7 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/figtree';
 import './style.css';
-import { decodeAudio, readFile } from './audio';
+import { decodeAudio, readFile, toWav } from './audio';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
 import { Waveform, computePeaks, type Motion } from './wave';
 
@@ -44,8 +44,8 @@ function setState(state: State) {
   document.body.dataset.state = state;
   wave.interactive = state === 'working' || state === 'done';
   const motion: Record<State, Motion> = {
-    empty: 'live',
-    opening: 'live',
+    empty: 'lava',
+    opening: 'lava',
     ready: null,
     preparing: 'swell',
     working: null,
@@ -66,6 +66,8 @@ function setStage(title: string, detail: string, percent: number | null) {
 }
 
 let file: File | null = null;
+/** Copia del audio en WAV para reproducirlo con la posición exacta (ver toWav). */
+let wavUrl = '';
 /** Audio decodificado del archivo elegido. Se entrega al worker al transcribir. */
 let audioData: Float32Array | null = null;
 let duration = 0;
@@ -220,6 +222,8 @@ async function setFile(f: File | undefined) {
     if (file !== f) return;
     audioData = audio;
     duration = audio.length / 16000;
+    if (wavUrl) URL.revokeObjectURL(wavUrl);
+    wavUrl = URL.createObjectURL(toWav(audio));
     clockEl.textContent = formatTime(duration);
     wave.set(computePeaks(audio), duration);
     setState('ready');
@@ -336,7 +340,7 @@ async function run() {
     // 2. Transcribir. La onda se pinta a medida que avanza.
     setState('working');
     setStage('Transcribiendo', '', 0);
-    audioEl.src = URL.createObjectURL(file);
+    audioEl.src = wavUrl;
     setPending(0, '');
     let lastDone = 0;
     let totalWork = 0;
@@ -480,7 +484,7 @@ audioEl.addEventListener('play', () => playBtn.classList.add('playing'));
 audioEl.addEventListener('pause', () => playBtn.classList.remove('playing'));
 audioEl.addEventListener('timeupdate', () => {
   const t = audioEl.currentTime;
-  wave.setPlayhead(t);
+  wave.setPlayhead(t, !audioEl.paused);
   if (state() === 'done') {
     wave.setProgress(t / duration);
     clockEl.textContent = `${formatTime(t)} / ${formatTime(duration)}`;
@@ -488,6 +492,16 @@ audioEl.addEventListener('timeupdate', () => {
   highlightNow(t);
 });
 wave.onSeek = (t) => playFrom(t);
+
+/* Acercar la onda: botones, pellizco o Ctrl + rueda. */
+const zoomRange = $<HTMLElement>('zoom-range');
+const zoomOut = $<HTMLButtonElement>('zoom-out');
+wave.onView = (start, end, zoomed) => {
+  zoomRange.textContent = zoomed ? `${formatTime(start)} – ${formatTime(end)}` : '';
+  zoomOut.disabled = !zoomed;
+};
+$('zoom-in').addEventListener('click', () => wave.zoom(3));
+zoomOut.addEventListener('click', () => wave.zoom(1 / 3));
 wave.onMark = (id) => {
   const w = transcriptEl.querySelector<HTMLElement>(`.w[data-id="${id}"]`);
   if (w) openEditor([w], true);
@@ -742,6 +756,7 @@ function openEditor(r: HTMLElement[], review: boolean) {
   placeEditor();
   r[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
   setTimeout(placeEditor, 350);
+  wave.reveal(Number(r[0].closest<HTMLElement>('[data-start]')!.dataset.start));
   popInput.focus({ preventScroll: true });
   popInput.select();
   if (audioEl.src) playWord(r[0]);

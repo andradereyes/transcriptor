@@ -132,3 +132,37 @@ export function hasSpeech(audio: Float32Array, speechLevel: number): boolean {
   for (const v of db) if (v > speechLevel) loud++;
   return db.length > 0 && loud >= 0.03 * db.length;
 }
+
+/**
+ * Convierte el audio decodificado a un WAV (16 kHz, mono, 16 bits) para reproducirlo.
+ *
+ * Se reproduce esto y no el archivo original porque Chrome salta de forma imprecisa en
+ * los MP3 de tasa variable (los más comunes): en un audio largo puede quedar varios
+ * segundos corrido respecto del texto. En un WAV cada instante está en una posición
+ * exacta del archivo. Ocupa unos 115 MB por hora de audio.
+ */
+export function toWav(audio: Float32Array, sampleRate = SAMPLE_RATE): Blob {
+  const header = new ArrayBuffer(44);
+  const v = new DataView(header);
+  const bytes = audio.length * 2;
+  const text = (o: number, s: string) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  v.setUint32(4, 36 + bytes, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, sampleRate, true);
+  v.setUint32(28, sampleRate * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  text(36, 'data');
+  v.setUint32(40, bytes, true);
+  const pcm = new Int16Array(audio.length);
+  for (let i = 0; i < audio.length; i++) {
+    const s = Math.max(-1, Math.min(1, audio[i]));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return new Blob([header, pcm], { type: 'audio/wav' });
+}

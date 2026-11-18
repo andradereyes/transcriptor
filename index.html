@@ -4,82 +4,57 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Transcriptor</title>
-    <meta name="description" content="Transcribe audios en español en tu propio computador. El audio no sale de tu navegador." />
+    <meta name="description" content="Transcribe audios en español en tu propio dispositivo." />
+    <meta name="theme-color" content="#f4f6f9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111416" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
   <body>
-    <header class="top">
-      <div class="wrap top-inner">
-        <a class="mark" href="/">
-          <img src="/favicon.svg" alt="" width="22" height="22" />
-          Transcriptor
-        </a>
-        <span class="pill">versión de prueba</span>
-      </div>
+    <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+    <header class="top wrap">
+      <a class="mark" href="/">
+        <img src="/favicon.svg" alt="" width="28" height="28" />
+        Transcriptor
+      </a>
     </header>
 
     <main class="wrap">
-      <section class="intro" id="intro">
-        <h1>Transcribe tus audios en tu propio computador</h1>
-        <p>
-          El audio no sale de tu navegador. Las palabras de las que el modelo no está seguro quedan
-          marcadas, para que revises solo esas.
-        </p>
-      </section>
+      <!-- Elegir audio y modelo -->
+      <section id="setup">
+        <label class="drop card" id="drop">
+          <input type="file" id="file" accept="audio/*,video/*" />
+          <span class="drop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3a4 4 0 0 0-4 4v5a4 4 0 0 0 8 0V7a4 4 0 0 0-4-4Zm-7 9a1 1 0 1 1 2 0 5 5 0 0 0 10 0 1 1 0 1 1 2 0 7 7 0 0 1-6 6.93V21a1 1 0 1 1-2 0v-2.07A7 7 0 0 1 5 12Z"/></svg>
+          </span>
+          <span class="drop-empty">
+            <strong>Elige un audio</strong>
+            <span>o arrástralo aquí</span>
+          </span>
+          <span class="drop-file" hidden>
+            <strong id="file-name"></strong>
+            <span id="file-meta"></span>
+          </span>
+        </label>
 
-      <section class="card" id="setup">
-        <div class="step">
-          <h2><span class="num">1</span> Elige el audio</h2>
-          <label class="drop" id="drop">
-            <input type="file" id="file" accept="audio/*,video/*" />
-            <span class="drop-empty">
-              <strong>Arrastra un archivo aquí</strong> o haz clic para elegirlo
-              <small>MP3, M4A, WAV, OGG o un video. Clases de una hora o más funcionan.</small>
-            </span>
-            <span class="drop-file" hidden>
-              <span class="file-name" id="file-name"></span>
-              <small id="file-meta"></small>
-            </span>
-          </label>
-        </div>
-
-        <div class="step">
-          <h2><span class="num">2</span> Elige el modelo</h2>
-          <div class="models" id="models"></div>
-          <p class="note" id="device-note">Revisando qué puede usar este navegador…</p>
-        </div>
-
-        <div class="actions">
-          <button class="primary" id="start" disabled>Transcribir</button>
-          <span class="hint">Idioma: español. El modelo se descarga una sola vez y queda guardado.</span>
+        <div class="card options">
+          <div class="chips" id="models" role="radiogroup" aria-label="Modelo"></div>
+          <p class="notice" id="device-note" hidden></p>
+          <button class="primary big" id="start" disabled>Transcribir</button>
         </div>
       </section>
 
+      <!-- Progreso -->
       <section class="card working" id="working" hidden>
-        <ol class="phases" id="phases">
-          <li data-phase="audio">
-            <span class="dot"></span>
-            <span class="phase-text">Leer el audio</span>
-            <span class="phase-note"></span>
-          </li>
-          <li data-phase="download">
-            <span class="dot"></span>
-            <span class="phase-text">Descargar el modelo</span>
-            <span class="phase-note"></span>
-          </li>
-          <li data-phase="prepare">
-            <span class="dot"></span>
-            <span class="phase-text">Preparar el modelo en la tarjeta gráfica</span>
-            <span class="phase-note"></span>
-          </li>
-          <li data-phase="transcribe">
-            <span class="dot"></span>
-            <span class="phase-text">Transcribir</span>
-            <span class="phase-note"></span>
-          </li>
-        </ol>
+        <div class="work-head">
+          <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <div class="work-titles">
+            <p class="work-title" id="work-title"></p>
+            <p class="work-detail" id="work-detail"></p>
+          </div>
+          <span class="work-percent" id="work-percent"></span>
+        </div>
         <div class="bar" id="bar"><div class="bar-fill" id="bar-fill"></div></div>
-        <p class="work-detail" id="work-detail"></p>
         <p class="live" id="live" hidden></p>
       </section>
 
@@ -87,39 +62,50 @@
         <p><strong>No se pudo terminar.</strong> <span id="error-text"></span></p>
       </section>
 
+      <!-- Resultado -->
       <section id="result" hidden>
         <div class="player card">
           <audio id="audio" controls preload="metadata"></audio>
           <div class="review" id="review">
-            <p class="review-text" id="review-text"></p>
-            <div class="review-actions">
-              <button id="prev-doubt" aria-label="Palabra anterior">Anterior</button>
-              <button id="next-doubt">Siguiente</button>
-              <span class="sens" role="group" aria-label="Cuántas palabras marcar">
-                <span class="sens-label">Marcar</span>
-                <button data-threshold="0.25">menos</button>
-                <button data-threshold="0.5" class="on">normal</button>
-                <button data-threshold="0.8">más</button>
-              </span>
-            </div>
+            <span class="review-text" id="review-text"></span>
+            <span class="review-nav">
+              <button class="icon" id="prev-doubt" aria-label="Anterior" title="Anterior">
+                <svg viewBox="0 0 24 24"><path d="M15.4 6.6a1 1 0 0 1 0 1.4L11.4 12l4 4a1 1 0 1 1-1.4 1.4l-4.7-4.7a1 1 0 0 1 0-1.4L14 6.6a1 1 0 0 1 1.4 0Z"/></svg>
+              </button>
+              <button class="icon" id="next-doubt" aria-label="Siguiente" title="Siguiente">
+                <svg viewBox="0 0 24 24"><path d="M8.6 17.4a1 1 0 0 1 0-1.4l4-4-4-4A1 1 0 0 1 10 6.6l4.7 4.7a1 1 0 0 1 0 1.4L10 17.4a1 1 0 0 1-1.4 0Z"/></svg>
+              </button>
+            </span>
+            <span class="chips small" id="sensitivity" role="radiogroup" aria-label="Cuántas marcar">
+              <button data-threshold="0.25">Menos</button>
+              <button data-threshold="0.5" class="on">Normal</button>
+              <button data-threshold="0.8">Más</button>
+            </span>
           </div>
         </div>
 
-        <div class="result-head">
-          <p class="stats" id="stats"></p>
-          <button id="copy">Copiar texto</button>
-          <button id="download">Descargar .txt</button>
-          <button id="new" class="accent" hidden>Nueva transcripción</button>
+        <div class="actions">
+          <button class="tonal" id="copy">
+            <svg viewBox="0 0 24 24"><path d="M9 3h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v11h9V5H9ZM4 8a1 1 0 0 1 1 1v10a1 1 0 0 0 1 1h9a1 1 0 1 1 0 2H6a3 3 0 0 1-3-3V9a1 1 0 0 1 1-1Z"/></svg>
+            <span>Copiar</span>
+          </button>
+          <button class="tonal" id="download">
+            <svg viewBox="0 0 24 24"><path d="M12 3a1 1 0 0 1 1 1v8.6l2.3-2.3a1 1 0 1 1 1.4 1.4l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 0 1 1.4-1.4l2.3 2.3V4a1 1 0 0 1 1-1ZM5 17a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v1a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1a1 1 0 0 1 1-1Z"/></svg>
+            <span>Descargar</span>
+          </button>
+          <span class="spacer"></span>
+          <button class="primary" id="new" hidden>
+            <svg viewBox="0 0 24 24"><path d="M12 4a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5a1 1 0 0 1 1-1Z"/></svg>
+            <span>Nueva</span>
+          </button>
         </div>
-        <article class="sheet" id="transcript"></article>
+
+        <article class="sheet card" id="transcript"></article>
+        <p class="stats" id="stats"></p>
       </section>
     </main>
 
-    <footer class="wrap foot">
-      <p>
-        Usa Whisper (OpenAI) con Transformers.js, directamente en el navegador. Hecho con ayuda de IA.
-      </p>
-    </footer>
+    <footer class="foot wrap">Whisper en tu navegador · Hecho con IA</footer>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

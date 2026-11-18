@@ -11,11 +11,12 @@ const deviceNote = $<HTMLParagraphElement>('device-note');
 const modelsBox = $<HTMLDivElement>('models');
 const setup = $<HTMLElement>('setup');
 const working = $<HTMLElement>('working');
-const phasesEl = $<HTMLElement>('phases');
-const barEl = $<HTMLElement>('bar');
-const liveEl = $<HTMLElement>('live');
+const workTitle = $<HTMLElement>('work-title');
 const workDetail = $<HTMLElement>('work-detail');
+const workPercent = $<HTMLElement>('work-percent');
+const barEl = $<HTMLElement>('bar');
 const barFill = $<HTMLElement>('bar-fill');
+const liveEl = $<HTMLElement>('live');
 const errorBox = $<HTMLElement>('error');
 const result = $<HTMLElement>('result');
 const audioEl = $<HTMLAudioElement>('audio');
@@ -24,11 +25,15 @@ const statsEl = $<HTMLElement>('stats');
 const reviewText = $<HTMLElement>('review-text');
 const newBtn = $<HTMLButtonElement>('new');
 
+const CHECK_ICON =
+  '<svg viewBox="0 0 24 24"><path d="M9.5 16.2 5.3 12a1 1 0 1 0-1.4 1.4l4.9 4.9a1 1 0 0 0 1.4 0L20.1 8.4A1 1 0 1 0 18.7 7l-9.2 9.2Z"/></svg>';
+
 let file: File | null = null;
 let device: 'webgpu' | 'wasm' = 'wasm';
 let fp16 = false;
+let selected: ModelKey = 'turbo';
 
-/* ---------- Detección de WebGPU ---------- */
+/* ---------- Qué puede usar este navegador ---------- */
 
 async function detectDevice() {
   try {
@@ -40,48 +45,45 @@ async function detectDevice() {
   } catch {
     /* sin WebGPU */
   }
-
-  if (device === 'webgpu' && fp16) {
-    deviceNote.textContent = 'Este navegador puede usar la tarjeta gráfica (WebGPU).';
-  } else if (device === 'webgpu') {
-    deviceNote.textContent =
-      'Este navegador puede usar la tarjeta gráfica, pero sin precisión media (fp16). ' +
-      'El modelo Grande pesará el doble; conviene el Mediano.';
-    deviceNote.classList.add('warn');
-  } else {
-    deviceNote.textContent =
-      'Este navegador no tiene WebGPU, así que se usará solo el procesador. Va a ser lento: ' +
-      'usa el modelo Mediano o el Pequeño. Chrome o Edge actualizados sí tienen WebGPU.';
-    deviceNote.classList.add('warn');
+  if (device !== 'webgpu') {
+    deviceNote.hidden = false;
+    deviceNote.textContent = 'En este navegador va a ser lento. Funciona mejor en Chrome en un computador.';
   }
 }
 
-/* ---------- Selector de modelo ---------- */
+/* ---------- Modelos ---------- */
 
 function renderModels() {
   const saved = localStorage.getItem('modelo') as ModelKey | null;
   const fallback: ModelKey = device === 'webgpu' && fp16 ? 'turbo' : 'small';
-  const selected = MODELS.some((m) => m.key === saved) ? saved : fallback;
+  selected = MODELS.some((m) => m.key === saved) ? saved! : fallback;
 
   modelsBox.innerHTML = '';
   for (const m of MODELS) {
-    const label = document.createElement('label');
-    label.className = 'model';
-    label.innerHTML = `
-      <input type="radio" name="model" value="${m.key}" ${m.key === selected ? 'checked' : ''} />
-      <span><span class="name">${m.name}</span><span class="cached" hidden>descargado</span></span>
-      <span class="size">${m.size}</span>
-      <span class="desc">${m.note}</span>`;
-    modelsBox.append(label);
+    const chip = document.createElement('button');
+    chip.className = 'chip';
+    chip.setAttribute('role', 'radio');
+    chip.dataset.key = m.key;
+    chip.innerHTML = `<span class="label">${m.name}</span><span class="meta">${m.size}</span>`;
+    chip.addEventListener('click', () => {
+      selected = m.key;
+      localStorage.setItem('modelo', m.key);
+      updateChips();
+    });
+    modelsBox.append(chip);
     void isCached(m.id).then((yes) => {
-      if (yes) label.querySelector<HTMLElement>('.cached')!.hidden = false;
+      if (yes) chip.querySelector('.meta')!.innerHTML = `${CHECK_ICON} Descargado`;
     });
   }
-  modelsBox.addEventListener('change', () => localStorage.setItem('modelo', selectedModel()));
+  updateChips();
 }
 
-function selectedModel(): ModelKey {
-  return (modelsBox.querySelector<HTMLInputElement>('input:checked')?.value ?? 'turbo') as ModelKey;
+function updateChips() {
+  for (const chip of modelsBox.querySelectorAll<HTMLElement>('.chip')) {
+    const on = chip.dataset.key === selected;
+    chip.classList.toggle('on', on);
+    chip.setAttribute('aria-checked', String(on));
+  }
 }
 
 async function isCached(id: string): Promise<boolean> {
@@ -99,12 +101,19 @@ async function isCached(id: string): Promise<boolean> {
 function setFile(f: File | undefined) {
   if (!f) return;
   file = f;
-  drop.classList.add('has-file');
   drop.querySelector<HTMLElement>('.drop-empty')!.hidden = true;
   drop.querySelector<HTMLElement>('.drop-file')!.hidden = false;
   $('file-name').textContent = f.name;
-  $('file-meta').textContent = `${formatBytes(f.size)} · haz clic para cambiarlo`;
+  $('file-meta').textContent = `${formatBytes(f.size)} · toca para cambiarlo`;
   startBtn.disabled = false;
+}
+
+function clearFile() {
+  file = null;
+  fileInput.value = '';
+  drop.querySelector<HTMLElement>('.drop-empty')!.hidden = false;
+  drop.querySelector<HTMLElement>('.drop-file')!.hidden = true;
+  startBtn.disabled = true;
 }
 
 fileInput.addEventListener('change', () => setFile(fileInput.files?.[0]));
@@ -119,59 +128,24 @@ drop.addEventListener('drop', (e) => {
   setFile(e.dataTransfer?.files[0]);
 });
 
-/* ---------- Etapas y barra de progreso ---------- */
-
-type Phase = 'audio' | 'download' | 'prepare' | 'transcribe';
-
-function phaseEl(phase: Phase) {
-  return phasesEl.querySelector<HTMLElement>(`[data-phase="${phase}"]`)!;
-}
-
-function resetPhases() {
-  for (const li of phasesEl.querySelectorAll<HTMLElement>('li')) {
-    li.className = '';
-    li.querySelector('.phase-note')!.textContent = '';
-  }
-}
-
-/** Marca una etapa como activa y todas las anteriores como terminadas. */
-function setPhase(phase: Phase, note = '') {
-  let reached = false;
-  for (const li of phasesEl.querySelectorAll<HTMLElement>('li')) {
-    if (li.dataset.phase === phase) {
-      reached = true;
-      li.className = 'active';
-      li.querySelector('.phase-note')!.textContent = note;
-    } else if (!reached && li.className !== 'skipped') {
-      li.className = 'done';
-    }
-  }
-}
-
-function setPhaseNote(phase: Phase, note: string) {
-  phaseEl(phase).querySelector('.phase-note')!.textContent = note;
-}
+/* ---------- Progreso ---------- */
 
 /**
- * En las etapas sin avance medible (leer el audio, preparar el modelo) se muestra
- * cuánto tiempo lleva, para que se note que no está pegado.
+ * Cambia lo que muestra la tarjeta de progreso. `fraction` en null deja la barra
+ * animada sin porcentaje, para las etapas en que no se puede medir el avance.
  */
-let tickTimer = 0;
-function startTicker(phase: Phase, prefix = '') {
-  stopTicker();
-  const t0 = performance.now();
-  const tick = () => setPhaseNote(phase, `${prefix}lleva ${formatTime((performance.now() - t0) / 1000)}`);
-  tick();
-  tickTimer = window.setInterval(tick, 1000);
-}
-function stopTicker() {
-  clearInterval(tickTimer);
-}
-
-/** Barra con avance conocido (0 a 1) o, con null, una barra animada sin porcentaje. */
-function setBar(fraction: number | null) {
+function setStage(title: string, detail: string, fraction: number | null) {
+  workTitle.textContent = title;
+  workDetail.textContent = detail;
   barEl.classList.toggle('indeterminate', fraction == null);
-  barFill.style.width = fraction == null ? '' : `${Math.max(0, Math.min(1, fraction)) * 100}%`;
+  if (fraction == null) {
+    barFill.style.width = '';
+    workPercent.textContent = '';
+  } else {
+    const f = Math.max(0, Math.min(1, fraction));
+    barFill.style.width = `${f * 100}%`;
+    workPercent.textContent = `${Math.floor(f * 100)} %`;
+  }
 }
 
 /* ---------- Transcripción ---------- */
@@ -208,7 +182,7 @@ async function run() {
   if (!file || running) return;
   running = true;
   exported = false;
-  const model = selectedModel();
+  const model = selected;
   const modelInfo = MODELS.find((m) => m.key === model)!;
 
   setup.hidden = true;
@@ -224,81 +198,58 @@ async function run() {
   focused = null;
   transcriptEl.innerHTML = '';
   statsEl.textContent = '';
-  resetPhases();
   window.scrollTo({ top: 0 });
 
   try {
-    // 1. Leer el audio.
-    setPhase('audio');
-    setBar(null);
-    startTicker('audio');
-    workDetail.textContent =
-      `El navegador está abriendo el archivo (${formatBytes(file.size)}). Con una clase de una hora ` +
-      'puede tardar hasta un minuto, sobre todo en computadores con poca memoria.';
+    // 1. Abrir el audio.
+    setStage('Abriendo el audio', file.name, null);
     const tDecode = performance.now();
     const audio = await decodeAudio(file);
     const decodeMs = performance.now() - tDecode;
     const duration = audio.length / 16000;
-    stopTicker();
-    setPhaseNote('audio', `${formatTime(duration)} de audio`);
 
-    // 2 y 3. Descargar y preparar el modelo (solo si cambió).
+    // 2. Descargar y preparar el modelo (solo si cambió).
     let loadMs = 0;
     if (!worker || loadedModel !== model) {
       worker?.terminate();
       worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-      const cached = await isCached(modelInfo.id);
-      if (cached) {
-        phaseEl('download').className = 'skipped';
-        setPhase('prepare');
-        phaseEl('download').querySelector('.phase-note')!.textContent = 'ya estaba descargado';
-        enterPrepare();
-      } else {
-        setPhase('download', modelInfo.size);
-        setBar(0);
-        workDetail.textContent = 'Esto pasa solo la primera vez. Después el modelo queda guardado en el navegador.';
-      }
+      let preparing = await isCached(modelInfo.id);
+      if (preparing) setStage('Preparando', 'Puede tardar un minuto', null);
+      else setStage('Descargando el modelo', `0 MB de ${modelInfo.size}`, 0);
       send({ type: 'load', model, device, fp16 });
-      let preparing = cached;
       const ready = await until('ready', (msg) => {
         if (msg.type !== 'download' || preparing) return;
-        setBar(msg.total ? msg.loaded / msg.total : 0);
-        setPhaseNote('download', `${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}`);
         if (msg.total > 0 && msg.loaded >= msg.total) {
           preparing = true;
-          setPhase('prepare');
-          enterPrepare();
+          setStage('Preparando', 'Puede tardar un minuto', null);
+        } else {
+          setStage(
+            'Descargando el modelo',
+            `${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}`,
+            msg.total ? msg.loaded / msg.total : 0,
+          );
         }
       });
       loadMs = ready.loadMs;
       loadedModel = model;
-    } else {
-      phaseEl('download').className = 'skipped';
-      phaseEl('prepare').className = 'skipped';
     }
 
-    // 4. Transcribir.
-    stopTicker();
-    setPhase('transcribe', `0:00 de ${formatTime(duration)}`);
-    setBar(0);
-    workDetail.textContent = 'El texto va apareciendo abajo a medida que avanza.';
+    // 3. Transcribir.
+    setStage('Transcribiendo', `0:00 de ${formatTime(duration)}`, 0);
     result.hidden = false;
     audioEl.src = URL.createObjectURL(file);
     let lastDone = 0;
     let totalWork = 0;
-    // Momento y trabajo hecho cuando terminó el primer tramo con voz. El tiempo restante
-    // se calcula desde ahí: el primer tramo incluye costos de arranque que no se repiten.
+    // El tiempo restante se calcula desde que termina el primer tramo con voz: ese
+    // primero incluye costos de arranque, y los silencios se saltan casi sin costo.
     let ref: { t: number; work: number } | null = null;
     const showProgress = (seconds: number, doneWork: number) => {
-      setBar(seconds / duration);
-      let eta = '';
+      let left = '';
       if (ref && doneWork - ref.work > 20 && totalWork > 0) {
         const rate = (doneWork - ref.work) / ((performance.now() - ref.t) / 1000);
-        eta = ` · quedan unos ${formatMinutes((totalWork - doneWork) / rate)}`;
-      } else if (totalWork - doneWork > 1) {
-        eta = ' · calculando cuánto falta…';
+        left = ` · quedan ${formatMinutes((totalWork - doneWork) / rate)}`;
       }
-      setPhaseNote('transcribe', `${formatTime(seconds)} de ${formatTime(duration)}${eta}`);
+      setStage('Transcribiendo', `${formatTime(seconds)} de ${formatTime(duration)}${left}`, seconds / duration);
     };
     send({ type: 'transcribe', audio }, [audio.buffer]);
     const done = await until('done', (msg) => {
@@ -312,7 +263,7 @@ async function run() {
       } else if (msg.type === 'live') {
         showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
         liveEl.hidden = !msg.text.trim();
-        liveEl.textContent = '…' + msg.text.trim().slice(-140);
+        liveEl.textContent = '…' + msg.text.trim().slice(-160);
       }
     });
 
@@ -321,10 +272,9 @@ async function run() {
     const words = segments.reduce((n, s) => n + s.words.length, 0);
     const speed = duration / (done.ms / 1000);
     statsEl.textContent =
-      `${formatTime(duration)} de audio transcritos en ${formatTime(done.ms / 1000)} ` +
-      `(${speed.toFixed(1).replace('.', ',')}× tiempo real) · ${words.toLocaleString('es')} palabras · ` +
-      `modelo ${modelInfo.name.toLowerCase()} en ${device === 'webgpu' ? 'tarjeta gráfica' : 'procesador'}` +
-      (loadMs ? ` · preparación ${formatTime(loadMs / 1000)}` : '');
+      `${formatTime(duration)} de audio en ${formatTime(done.ms / 1000)} ` +
+      `(${speed.toFixed(1).replace('.', ',')}×) · ${words.toLocaleString('es')} palabras · ` +
+      `${modelInfo.name.toLowerCase()} · ${device === 'webgpu' ? 'GPU' : 'CPU'}`;
     console.info('Tiempos (ms)', { decodeMs, loadMs, transcribeMs: done.ms, duration });
     console.table(
       done.timings.map((t) => ({
@@ -339,7 +289,6 @@ async function run() {
     updateReview();
   } catch (err) {
     console.error(err);
-    stopTicker();
     working.hidden = true;
     setup.hidden = false;
     errorBox.hidden = false;
@@ -352,24 +301,16 @@ async function run() {
   }
 }
 
-function enterPrepare() {
-  setBar(null);
-  startTicker('prepare');
-  workDetail.textContent =
-    'El modelo se está cargando en la tarjeta gráfica. Puede tardar uno o dos minutos y el ' +
-    'computador puede ponerse lento mientras tanto. Es normal.';
-}
-
 function explainError(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
   if (/decode|EncodingError|Unable to decode/i.test(text)) {
-    return 'El navegador no pudo leer ese archivo. Prueba convertirlo a MP3 o WAV.';
+    return 'No se pudo abrir ese archivo. Prueba con un MP3 o WAV.';
   }
   if (/memory|allocation|out of memory|OOM/i.test(text)) {
-    return 'Se acabó la memoria. Prueba con un modelo más chico o cierra otras pestañas.';
+    return 'Se acabó la memoria. Prueba con un modelo más liviano o cierra otras pestañas.';
   }
   if (/fetch|network|Failed to load/i.test(text)) {
-    return 'No se pudo descargar el modelo. Revisa la conexión a internet.';
+    return 'No se pudo descargar el modelo. Revisa la conexión.';
   }
   return text;
 }
@@ -380,18 +321,11 @@ window.addEventListener('beforeunload', (e) => {
 
 /* Empezar otra transcripción. */
 newBtn.addEventListener('click', () => {
-  if (!exported && !confirm('La transcripción actual se va a borrar. ¿Seguro? Puedes copiarla o descargarla antes.')) {
-    return;
-  }
+  if (!exported && !confirm('¿Empezar otra? Esta transcripción se va a borrar.')) return;
   audioEl.pause();
   result.hidden = true;
   setup.hidden = false;
-  file = null;
-  fileInput.value = '';
-  drop.classList.remove('has-file');
-  drop.querySelector<HTMLElement>('.drop-empty')!.hidden = false;
-  drop.querySelector<HTMLElement>('.drop-file')!.hidden = true;
-  startBtn.disabled = true;
+  clearFile();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 
@@ -450,7 +384,7 @@ function markWord(w: HTMLElement) {
   const p = Number(w.dataset.p);
   const doubt = p < threshold;
   w.classList.toggle('doubt', doubt);
-  w.title = doubt ? `El modelo no estaba seguro de esta palabra (${Math.round(p * 100)} %)` : '';
+  w.title = doubt ? 'Puede estar mal oída' : '';
 }
 
 function newParagraph(start: number): HTMLElement {
@@ -517,18 +451,13 @@ function updateReview() {
   const list = doubts();
   const n = list.length;
   const pos = focused ? list.indexOf(focused) : -1;
-  if (running) {
-    reviewText.textContent =
-      n === 0 ? 'Transcribiendo…' : `Transcribiendo… Por ahora hay ${n === 1 ? '1 palabra' : `${n} palabras`} para revisar.`;
-  } else if (n === 0) {
-    reviewText.textContent =
-      'El modelo estuvo seguro de todas las palabras. Igual puedes hacer clic en cualquier palabra para escuchar ese momento.';
+  if (n === 0) {
+    reviewText.textContent = running ? '' : 'Nada que revisar';
   } else {
     reviewText.innerHTML =
-      `<strong>${n === 1 ? '1 palabra' : `${n} palabras`} para revisar.</strong> ` +
-      'Están subrayadas porque el modelo no estaba seguro de haberlas oído bien. ' +
-      (pos >= 0 ? `Vas en la ${pos + 1} de ${n}.` : 'Usa «Siguiente» para escucharlas una por una.');
+      `<strong>${n} por revisar</strong>` + (pos >= 0 ? ` · ${pos + 1} de ${n}` : '');
   }
+  reviewText.title = 'Subrayadas: palabras que el modelo no está seguro de haber oído bien';
   $<HTMLButtonElement>('next-doubt').disabled = n === 0;
   $<HTMLButtonElement>('prev-doubt').disabled = n === 0;
 }
@@ -583,8 +512,9 @@ $('copy').addEventListener('click', async (e) => {
   const btn = e.currentTarget as HTMLButtonElement;
   await navigator.clipboard.writeText(plainText(false));
   exported = true;
-  btn.textContent = 'Copiado';
-  setTimeout(() => (btn.textContent = 'Copiar texto'), 1500);
+  const label = btn.querySelector('span')!;
+  label.textContent = 'Copiado';
+  setTimeout(() => (label.textContent = 'Copiar'), 1500);
 });
 
 $('download').addEventListener('click', () => {

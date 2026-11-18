@@ -21,31 +21,12 @@ export interface ModelInfo {
   id: string;
   name: string;
   size: string;
-  note: string;
 }
 
 export const MODELS: ModelInfo[] = [
-  {
-    key: 'turbo',
-    id: 'onnx-community/whisper-large-v3-turbo',
-    name: 'Grande',
-    size: '~1,4 GB',
-    note: 'La mejor precisión. Necesita una tarjeta gráfica razonable.',
-  },
-  {
-    key: 'small',
-    id: 'onnx-community/whisper-small',
-    name: 'Mediano',
-    size: '~300 MB',
-    note: 'Para computadores sin tarjeta dedicada. Más errores.',
-  },
-  {
-    key: 'base',
-    id: 'onnx-community/whisper-base',
-    name: 'Pequeño',
-    size: '~100 MB',
-    note: 'Solo para probar. Comete bastantes errores.',
-  },
+  { key: 'turbo', id: 'onnx-community/whisper-large-v3-turbo', name: 'Preciso', size: '1,4 GB' },
+  { key: 'small', id: 'onnx-community/whisper-small', name: 'Equilibrado', size: '300 MB' },
+  { key: 'base', id: 'onnx-community/whisper-base', name: 'Rápido', size: '100 MB' },
 ];
 
 export type ToWorker =

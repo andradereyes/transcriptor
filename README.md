@@ -2,7 +2,7 @@
 
 Transcribe audios en español directamente en el navegador, con Whisper. El audio no sale del computador: no hay servidor, ni cuenta, ni límite de minutos.
 
-Lo hice para transcribir mis clases. Reemplaza una versión anterior que dependía de un modelo de Google en vista previa y fallaba cuando había mucha demanda.
+Reemplaza una versión anterior que dependía de un modelo de Google en vista previa y fallaba cuando había mucha demanda.
 
 ## Qué hace (por ahora)
 
@@ -15,8 +15,8 @@ Está en una etapa temprana. Lo que viene: corregir el texto, vocabulario propio
 
 ## Cómo funciona
 
-- **Modelo:** Whisper large-v3-turbo (o small/base en computadores débiles), versión ONNX de [onnx-community](https://huggingface.co/onnx-community), ejecutado con [Transformers.js](https://github.com/huggingface/transformers.js) sobre WebGPU. Se descarga una vez (~1,4 GB el grande) y queda en la caché del navegador.
-- **Audio largo:** Whisper procesa 30 segundos a la vez. El audio se corta en tramos de menos de 30 s, siempre en el punto más silencioso entre los 18 y los 29,5 s, para no partir palabras. Los tramos sin voz se saltan, porque Whisper tiende a inventar frases en el silencio.
+- **Modelo:** Whisper large-v3-turbo (opción «Preciso»), small («Equilibrado») o base («Rápido»), versión ONNX de [onnx-community](https://huggingface.co/onnx-community), ejecutado con [Transformers.js](https://github.com/huggingface/transformers.js) sobre WebGPU. Se descarga una vez (~1,4 GB el grande) y queda en la caché del navegador.
+- **Audios largos:** Whisper procesa 30 segundos a la vez. El audio se corta en tramos de menos de 30 s, siempre en el punto más silencioso entre los 18 y los 29,5 s, para no partir palabras. Los tramos sin voz se saltan, porque Whisper tiende a inventar frases en el silencio.
 - **Palabras dudosas:** durante la generación se guarda la probabilidad que el modelo le dio a cada token. Una palabra es tan segura como su token menos seguro. La puntuación no cuenta.
 
 ## Requisitos

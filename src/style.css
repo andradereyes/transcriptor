@@ -144,6 +144,13 @@ body:not([data-state='ready']) .file-name { cursor: default; pointer-events: non
 .wave-box canvas { width: 100%; height: 100%; display: block; touch-action: pan-y; transition: opacity .6s ease; }
 body[data-state='empty'] #wave, body[data-state='opening'] #wave, body[data-state='preparing'] #wave { opacity: 0; }
 
+/* Modelo en uso */
+.model-tag {
+  display: none; font: 650 12px var(--display); color: var(--stage-ink);
+  background: var(--stage-2); padding: 3px 8px; border-radius: 6px; white-space: nowrap;
+}
+body[data-state='preparing'] .model-tag, body[data-state='working'] .model-tag, body[data-state='done'] .model-tag { display: inline-block; }
+
 /* Acercar la onda */
 .zoom { display: none; align-items: center; gap: 4px; }
 body[data-state='working'] .zoom, body[data-state='done'] .zoom { display: inline-flex; }
@@ -347,6 +354,14 @@ body[data-state='ready'] .range-hint { display: flex; }
   .para, .pending { grid-template-columns: 1fr; }
   .ts { padding: 0 0 2px; }
   .only-listen { gap: 8px 6px; }
+  .file-name { min-width: 30%; }
+  .tag-prefix { display: none; }
+  .zoom-range { display: none; }
+  /* En el celular se acerca pellizcando; los botones no caben junto a la paleta. */
+  body[data-state] .zoom { display: none; }
+  .work-actions { flex-basis: 100%; }
+  .status-title { font-size: 16px; }
+  .percent { font-size: 28px; }
   .transport { width: 100%; justify-content: center; }
   .review { flex: 1; }
   .tool { padding: 8px 7px; }

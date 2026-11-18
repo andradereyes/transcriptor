@@ -363,6 +363,7 @@ async function continueFrom() {
 async function prepareModel(model: ModelKey) {
   const modelInfo = MODELS.find((m) => m.key === model)!;
   modelName = modelInfo.name.toLowerCase();
+  $('model-tag').innerHTML = `<span class="tag-prefix">Modelo </span>${modelInfo.name}`;
   if (worker && loadedModel === model) return;
   setState('preparing');
   worker?.terminate();

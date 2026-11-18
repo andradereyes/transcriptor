@@ -42,10 +42,10 @@ type State = 'empty' | 'opening' | 'ready' | 'preparing' | 'working' | 'done';
 
 function setState(state: State) {
   document.body.dataset.state = state;
-  wave.interactive = state === 'working' || state === 'done';
+  wave.mode = state === 'ready' ? 'select' : state === 'working' || state === 'done' ? 'play' : 'none';
   const motion: Record<State, Motion> = {
-    empty: 'lava',
-    opening: 'lava',
+    empty: 'ribbons',
+    opening: 'ribbons',
     ready: null,
     preparing: 'swell',
     working: null,
@@ -226,6 +226,8 @@ async function setFile(f: File | undefined) {
     wavUrl = URL.createObjectURL(toWav(audio));
     clockEl.textContent = formatTime(duration);
     wave.set(computePeaks(audio), duration);
+    selection = null;
+    renderRangeHint();
     setState('ready');
     startBtn.disabled = false;
   } catch (err) {
@@ -292,120 +294,197 @@ function until<T extends FromWorker['type']>(
 
 startBtn.addEventListener('click', () => void run());
 
+/** Tramo elegido arrastrando sobre la onda antes de transcribir (null: todo el audio). */
+let selection: { start: number; end: number } | null = null;
+/** Tramo que se está transcribiendo y hasta dónde llegó, para poder seguir después de detener. */
+let job = { start: 0, end: 0 };
+let stoppedAt: number | null = null;
+let modelName = '';
+
 async function run() {
   if (!file || !audioData || running) return;
   running = true;
   exported = false;
-  const model = selected;
-  const modelInfo = MODELS.find((m) => m.key === model)!;
   const audio = audioData;
   audioData = null; // el buffer se entrega al worker y deja de servir aquí
 
   errorBox.hidden = true;
   closeEditor();
   resetText();
+  job = selection ?? { start: 0, end: duration };
+  wave.setSelection(null);
+  audioEl.src = wavUrl;
 
   try {
-    // 1. Preparar el modelo (solo si cambió). Tres pasos: leer o descargar los
-    //    archivos, cargarlos en la tarjeta gráfica y una primera prueba corta.
-    if (!worker || loadedModel !== model) {
-      setState('preparing');
-      worker?.terminate();
-      worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-      const cached = await isCached(modelInfo.id);
-      const step1 = cached ? 'Leyendo el modelo guardado' : `Descargando el modelo (${modelInfo.size})`;
-      const where = device === 'webgpu' ? 'en la tarjeta gráfica' : 'en memoria';
-      setStage('Preparando el modelo', `1 de 3 · ${step1}`, 0);
-      send({ type: 'load', model, device, fp16 });
-      let filesDone = false;
-      await until('ready', (msg) => {
-        if (msg.type === 'download' && !filesDone) {
-          if (msg.total > 0 && msg.loaded >= msg.total) {
-            filesDone = true;
-            setStage('Preparando el modelo', `2 de 3 · Cargándolo ${where}`, null);
-          } else {
-            setStage(
-              'Preparando el modelo',
-              `1 de 3 · ${step1}` + (cached ? '' : ` · ${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}`),
-              msg.total ? msg.loaded / msg.total : 0,
-            );
-          }
-        } else if (msg.type === 'status' && msg.text === 'warmup') {
-          setStage('Preparando el modelo', '3 de 3 · Primera prueba', null);
-        }
-      });
-      loadedModel = model;
-    }
-
-    // 2. Transcribir. La onda se pinta a medida que avanza.
-    setState('working');
-    setStage('Transcribiendo', '', 0);
-    audioEl.src = wavUrl;
-    setPending(0, '');
-    let lastDone = 0;
-    let totalWork = 0;
-    // El tiempo restante se calcula desde que termina el primer tramo con voz: ese
-    // primero incluye costos de arranque, y los silencios se saltan casi sin costo.
-    let ref: { t: number; work: number } | null = null;
-    const showProgress = (seconds: number, doneWork: number) => {
-      let left = '';
-      if (ref && doneWork - ref.work > 20 && totalWork > 0) {
-        const rate = (doneWork - ref.work) / ((performance.now() - ref.t) / 1000);
-        left = ` · quedan ${formatMinutes((totalWork - doneWork) / rate)}`;
-      }
-      setStage('Transcribiendo', `${formatTime(seconds)} de ${formatTime(duration)}${left}`, seconds / duration);
-      wave.setProgress(seconds / duration);
-    };
-    send({ type: 'transcribe', audio, batch }, [audio.buffer]);
-    const done = await until('done', (msg) => {
-      if (msg.type === 'progress') {
-        appendSegments(msg.segments);
-        lastDone = msg.doneSeconds;
-        totalWork = msg.totalWork;
-        if (!ref && msg.doneWork > 0) ref = { t: performance.now(), work: msg.doneWork };
-        showProgress(msg.doneSeconds, msg.doneWork);
-        setPending(msg.doneSeconds < duration ? msg.doneSeconds : null, '');
-      } else if (msg.type === 'live') {
-        showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
-        setPending(lastDone, msg.text.trim());
-      }
-    });
-
-    setPending(null, '');
-    setState('done');
-    wave.setProgress(audioEl.currentTime / duration);
-    clockEl.textContent = `${formatTime(audioEl.currentTime)} / ${formatTime(duration)}`;
-    const words = segments.reduce((n, s) => n + s.words.length, 0);
-    statsEl.textContent =
-      `${words.toLocaleString('es')} palabras · ${formatTime(done.ms / 1000)} de proceso ` +
-      `(${(duration / (done.ms / 1000)).toFixed(1).replace('.', ',')}× tiempo real) · ` +
-      `${modelInfo.name.toLowerCase()} · ${device === 'webgpu' ? 'GPU' : 'CPU'} · lote de ${batch}`;
-    console.table(
-      done.timings.map((t) => ({
-        'audio del lote (s)': t.audioS,
-        tokens: t.tokens,
-        intentos: t.tries,
-        'primer token (ms)': t.firstStepMs,
-        'total (ms)': t.totalMs,
-        'ms por token': Math.round((t.totalMs - t.firstStepMs) / Math.max(1, t.tokens - 1)),
-      })),
-    );
+    await prepareModel(selected);
+    await transcribeRange(job.start, job.end, audio);
   } catch (err) {
-    console.error(err);
-    setPending(null, '');
-    worker?.terminate();
-    worker = null;
-    loadedModel = null;
-    // Para reintentar hay que volver a abrir el audio: el anterior se entregó al worker.
-    const f = file;
-    running = false;
-    if (f) await setFile(f);
-    showError(err);
+    fail(err);
   } finally {
     running = false;
     updateReview();
   }
 }
+
+/** Sigue transcribiendo desde donde se detuvo. El worker todavía tiene el audio. */
+async function continueFrom() {
+  if (running || stoppedAt == null || !worker) return;
+  running = true;
+  try {
+    await transcribeRange(stoppedAt, job.end, null);
+  } catch (err) {
+    fail(err);
+  } finally {
+    running = false;
+    updateReview();
+  }
+}
+
+/**
+ * Prepara el modelo (solo si cambió). Tres pasos: leer o descargar los archivos,
+ * cargarlos en la tarjeta gráfica y una primera prueba corta.
+ */
+async function prepareModel(model: ModelKey) {
+  const modelInfo = MODELS.find((m) => m.key === model)!;
+  modelName = modelInfo.name.toLowerCase();
+  if (worker && loadedModel === model) return;
+  setState('preparing');
+  worker?.terminate();
+  worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  const cached = await isCached(modelInfo.id);
+  const step1 = cached ? 'Leyendo el modelo guardado' : `Descargando el modelo (${modelInfo.size})`;
+  const where = device === 'webgpu' ? 'en la tarjeta gráfica' : 'en memoria';
+  setStage('Preparando el modelo', `1 de 3 · ${step1}`, 0);
+  send({ type: 'load', model, device, fp16 });
+  let filesDone = false;
+  await until('ready', (msg) => {
+    if (msg.type === 'download' && !filesDone) {
+      if (msg.total > 0 && msg.loaded >= msg.total) {
+        filesDone = true;
+        setStage('Preparando el modelo', `2 de 3 · Cargándolo ${where}`, null);
+      } else {
+        setStage(
+          'Preparando el modelo',
+          `1 de 3 · ${step1}` + (cached ? '' : ` · ${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}`),
+          msg.total ? msg.loaded / msg.total : 0,
+        );
+      }
+    } else if (msg.type === 'status' && msg.text === 'warmup') {
+      setStage('Preparando el modelo', '3 de 3 · Primera prueba', null);
+    }
+  });
+  loadedModel = model;
+}
+
+/** Transcribe de `from` a `to` (segundos). La onda se pinta a medida que avanza. */
+async function transcribeRange(from: number, to: number, audio: Float32Array | null) {
+  setState('working');
+  stoppedAt = null;
+  continueBtn.hidden = true;
+  pauseBtn.textContent = 'Pausar';
+  pauseBtn.disabled = false;
+  stopBtn.disabled = false;
+  const span = Math.max(0.001, to - job.start);
+  const show = (seconds: number, left: string) => {
+    setStage('Transcribiendo', `${formatTime(seconds)} de ${formatTime(to)}${left}`, (seconds - job.start) / span);
+    wave.setDone(job.start, seconds);
+  };
+  show(from, '');
+  setPending(from, '');
+  let lastDone = from;
+  let totalWork = 0;
+  // El tiempo restante se calcula desde que termina el primer tramo con voz: ese
+  // primero incluye costos de arranque, y los silencios se saltan casi sin costo.
+  let ref: { t: number; work: number } | null = null;
+  const showProgress = (seconds: number, doneWork: number) => {
+    let left = '';
+    if (paused) left = ' · en pausa';
+    else if (ref && doneWork - ref.work > 20 && totalWork > 0) {
+      const rate = (doneWork - ref.work) / ((performance.now() - ref.t) / 1000);
+      left = ` · quedan ${formatMinutes((totalWork - doneWork) / rate)}`;
+    }
+    show(seconds, left);
+  };
+  paused = false;
+  send({ type: 'transcribe', audio, batch, start: from, end: to }, audio ? [audio.buffer] : []);
+  const done = await until('done', (msg) => {
+    if (msg.type === 'progress') {
+      appendSegments(msg.segments);
+      lastDone = msg.doneSeconds;
+      totalWork = msg.totalWork;
+      if (!ref && msg.doneWork > 0) ref = { t: performance.now(), work: msg.doneWork };
+      showProgress(msg.doneSeconds, msg.doneWork);
+      setPending(msg.doneSeconds < to && !stopping ? msg.doneSeconds : null, '');
+    } else if (msg.type === 'live') {
+      showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
+      setPending(lastDone, msg.text.trim());
+    }
+  });
+  stopping = false;
+  paused = false;
+
+  setPending(null, '');
+  setState('done');
+  stoppedAt = done.stoppedAt;
+  if (stoppedAt != null) {
+    continueBtn.hidden = false;
+    continueBtn.textContent = `Seguir desde ${formatTime(stoppedAt)}`;
+  }
+  wave.setDone(0, audioEl.currentTime);
+  clockEl.textContent = `${formatTime(audioEl.currentTime)} / ${formatTime(duration)}`;
+  const words = segments.reduce((n, s) => n + s.words.length, 0);
+  statsEl.textContent =
+    `${words.toLocaleString('es')} palabras · ${formatTime(done.ms / 1000)} de proceso ` +
+    `(${((Math.min(to, stoppedAt ?? to) - from) / (done.ms / 1000)).toFixed(1).replace('.', ',')}× tiempo real) · ` +
+    `${modelName} · ${device === 'webgpu' ? 'GPU' : 'CPU'} · lote de ${batch}`;
+  console.table(
+    done.timings.map((t) => ({
+      'audio del lote (s)': t.audioS,
+      tokens: t.tokens,
+      intentos: t.tries,
+      'primer token (ms)': t.firstStepMs,
+      'total (ms)': t.totalMs,
+      'ms por token': Math.round((t.totalMs - t.firstStepMs) / Math.max(1, t.tokens - 1)),
+    })),
+  );
+}
+
+function fail(err: unknown) {
+  console.error(err);
+  setPending(null, '');
+  worker?.terminate();
+  worker = null;
+  loadedModel = null;
+  stopping = false;
+  paused = false;
+  // Para reintentar hay que volver a abrir el audio: el anterior se entregó al worker.
+  const f = file;
+  running = false;
+  if (f) void setFile(f).then(() => showError(err));
+  else showError(err);
+}
+
+/* Pausar, seguir y detener. La pausa se nota al terminar el tramo que se está procesando. */
+const pauseBtn = $<HTMLButtonElement>('pause');
+const stopBtn = $<HTMLButtonElement>('stop');
+const continueBtn = $<HTMLButtonElement>('continue');
+let paused = false;
+let stopping = false;
+
+pauseBtn.addEventListener('click', () => {
+  paused = !paused;
+  send({ type: paused ? 'pause' : 'resume' });
+  pauseBtn.textContent = paused ? 'Seguir' : 'Pausar';
+  workDetail.textContent = paused ? 'Pausando al terminar este tramo…' : workDetail.textContent;
+});
+stopBtn.addEventListener('click', () => {
+  stopping = true;
+  send({ type: 'stop' });
+  pauseBtn.disabled = true;
+  stopBtn.disabled = true;
+  workDetail.textContent = 'Deteniendo al terminar este tramo…';
+});
+continueBtn.addEventListener('click', () => void continueFrom());
 
 function showError(err: unknown) {
   errorBox.hidden = false;
@@ -436,6 +515,9 @@ newBtn.addEventListener('click', () => {
   audioEl.pause();
   closeEditor();
   resetText();
+  stoppedAt = null;
+  selection = null;
+  continueBtn.hidden = true;
   clearFile();
   renderModels();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -472,7 +554,7 @@ function playFrom(t: number) {
 
 // Espacio para reproducir o pausar, flechas para moverse (fuera del recuadro de corrección).
 document.addEventListener('keydown', (e) => {
-  if (!wave.interactive || e.target instanceof HTMLInputElement) return;
+  if (wave.mode !== 'play' || e.target instanceof HTMLInputElement) return;
   if (e.key === ' ') {
     e.preventDefault();
     togglePlay();
@@ -486,12 +568,34 @@ audioEl.addEventListener('timeupdate', () => {
   const t = audioEl.currentTime;
   wave.setPlayhead(t, !audioEl.paused);
   if (state() === 'done') {
-    wave.setProgress(t / duration);
+    wave.setDone(0, t);
     clockEl.textContent = `${formatTime(t)} / ${formatTime(duration)}`;
   }
   highlightNow(t);
 });
 wave.onSeek = (t) => playFrom(t);
+
+/* Elegir un tramo arrastrando sobre la onda antes de transcribir. */
+const rangeHint = $<HTMLElement>('range-hint');
+function renderRangeHint() {
+  if (!selection) {
+    rangeHint.textContent = 'Arrastra sobre la onda para transcribir solo una parte.';
+    return;
+  }
+  rangeHint.innerHTML = `Solo <b>${formatTime(selection.start)} – ${formatTime(selection.end)}</b>`;
+  const clear = document.createElement('button');
+  clear.textContent = 'Todo el audio';
+  clear.addEventListener('click', () => {
+    selection = null;
+    wave.setSelection(null);
+    renderRangeHint();
+  });
+  rangeHint.append(clear);
+}
+wave.onSelect = (s) => {
+  selection = s;
+  renderRangeHint();
+};
 
 /* Acercar la onda: botones, pellizco o Ctrl + rueda. */
 const zoomRange = $<HTMLElement>('zoom-range');

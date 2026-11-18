@@ -49,9 +49,14 @@
             <span class="status-detail" id="work-detail"></span>
           </div>
           <span class="percent" id="work-percent"></span>
+          <span class="work-actions only-working">
+            <button class="chip-btn" id="pause">Pausar</button>
+            <button class="chip-btn ghost" id="stop">Detener</button>
+          </span>
         </div>
 
         <!-- Antes de transcribir -->
+        <p class="range-hint only-ready" id="range-hint"></p>
         <div class="stage-bottom only-ready">
           <div class="models" id="models" role="radiogroup" aria-label="Modelo"></div>
           <button class="go" id="start" disabled>
@@ -87,6 +92,7 @@
             </span>
           </div>
 
+          <button class="chip-btn accent" id="continue" hidden></button>
           <span class="spacer"></span>
           <button class="tool" id="copy" title="Copiar texto">
             <svg viewBox="0 0 24 24"><path d="M9 3h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v11h9V5H9ZM4 8a1 1 0 0 1 1 1v10a1 1 0 0 0 1 1h9a1 1 0 1 1 0 2H6a3 3 0 0 1-3-3V9a1 1 0 0 1 1-1Z"/></svg>

@@ -349,12 +349,33 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
   });
 }
 
-async function transcribe(audio: Float32Array, batch: number) {
+/** Audio completo del archivo actual. Se guarda para poder seguir después de detener. */
+let fullAudio: Float32Array | null = null;
+let paused = false;
+let stopRequested = false;
+let wake: (() => void) | null = null;
+
+/** Entre lote y lote: espera si está en pausa. Devuelve true si se pidió detener. */
+async function checkpoint(): Promise<boolean> {
+  while (paused && !stopRequested) await new Promise<void>((r) => (wake = r));
+  return stopRequested;
+}
+
+async function transcribe(input: Float32Array | null, batch: number, rangeStart: number, rangeEnd: number) {
   const t0 = performance.now();
   timings = [];
+  paused = false;
+  stopRequested = false;
+  if (input) fullAudio = input;
+  const audio = fullAudio!;
   batchSize = Math.max(1, Math.floor(batch));
-  const totalSeconds = audio.length / SAMPLE_RATE;
-  const { chunks, speechLevel } = splitAtPauses(audio);
+  const from = Math.max(0, Math.round(rangeStart * SAMPLE_RATE));
+  const to = Math.min(audio.length, Math.round(rangeEnd * SAMPLE_RATE));
+  const totalSeconds = to / SAMPLE_RATE;
+  // Los tramos se cortan dentro del rango elegido y se llevan a posiciones del audio completo.
+  const split = splitAtPauses(audio.subarray(from, to));
+  const chunks: Chunk[] = split.chunks.map((c) => ({ ...c, start: c.start + from, end: c.end + from }));
+  const speechLevel = split.speechLevel;
 
   const voiced = chunks.filter((c) => !c.silent).map((c) => [c.start / SAMPLE_RATE, c.end / SAMPLE_RATE]);
   const totalWork = voiced.reduce((n, [a, b]) => n + (b - a), 0);
@@ -387,7 +408,12 @@ async function transcribe(audio: Float32Array, batch: number) {
   }
 
   let i = 0;
+  let stoppedAt: number | null = null;
   while (i < chunks.length) {
+    if (await checkpoint()) {
+      stoppedAt = chunks[i].start / SAMPLE_RATE;
+      break;
+    }
     // Juntar los próximos tramos hasta tener un lote de tramos con voz.
     const group: Chunk[] = [];
     let voicedCount = 0;
@@ -410,13 +436,20 @@ async function transcribe(audio: Float32Array, batch: number) {
     }
   }
 
-  post({ type: 'done', ms: performance.now() - t0, timings });
+  post({ type: 'done', ms: performance.now() - t0, timings, stoppedAt });
 }
 
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
   try {
-    if (e.data.type === 'load') await load(e.data);
-    else if (e.data.type === 'transcribe') await transcribe(e.data.audio, e.data.batch);
+    const msg = e.data;
+    if (msg.type === 'pause') paused = true;
+    else if (msg.type === 'resume' || msg.type === 'stop') {
+      if (msg.type === 'stop') stopRequested = true;
+      paused = false;
+      wake?.();
+      wake = null;
+    } else if (msg.type === 'load') await load(msg);
+    else if (msg.type === 'transcribe') await transcribe(msg.audio, msg.batch, msg.start, msg.end);
   } catch (err) {
     console.error(err);
     post({ type: 'error', message: err instanceof Error ? err.message : String(err) });

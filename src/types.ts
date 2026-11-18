@@ -31,7 +31,14 @@ export const MODELS: ModelInfo[] = [
 
 export type ToWorker =
   | { type: 'load'; model: ModelKey; device: 'webgpu' | 'wasm'; fp16: boolean }
-  | { type: 'transcribe'; audio: Float32Array; batch: number };
+  /**
+   * Transcribe el tramo entre `start` y `end` (segundos). `audio` va la primera vez;
+   * para seguir después de detener, el worker usa el audio que ya tiene.
+   */
+  | { type: 'transcribe'; audio: Float32Array | null; batch: number; start: number; end: number }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'stop' };
 
 export type FromWorker =
   | { type: 'status'; text: string }
@@ -54,6 +61,8 @@ export type FromWorker =
   | {
       type: 'done';
       ms: number;
+      /** Si se detuvo antes del final: el segundo desde donde se puede seguir. */
+      stoppedAt: number | null;
       /** Por lote: segundos de audio, tokens generados, ms hasta el primer token y ms en total. */
       timings: { audioS: number; tokens: number; tries: number; firstStepMs: number; totalMs: number }[];
     }

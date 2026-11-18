@@ -74,6 +74,6 @@ export type FromWorker =
       type: 'done';
       ms: number;
       /** Por tramo: segundos de audio, tokens generados, ms hasta el primer token y ms en total. */
-      timings: { audioS: number; tokens: number; firstStepMs: number; totalMs: number }[];
+      timings: { audioS: number; tokens: number; tries: number; firstStepMs: number; totalMs: number }[];
     }
   | { type: 'error'; message: string };

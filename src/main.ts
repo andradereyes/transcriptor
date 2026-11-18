@@ -330,6 +330,7 @@ async function run() {
       done.timings.map((t) => ({
         'audio (s)': t.audioS,
         tokens: t.tokens,
+        intentos: t.tries,
         'primer token (ms)': t.firstStepMs,
         'total (ms)': t.totalMs,
         'ms por token': Math.round((t.totalMs - t.firstStepMs) / Math.max(1, t.tokens - 1)),

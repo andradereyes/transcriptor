@@ -25,32 +25,56 @@ let tokenizer: PreTrainedTokenizer | null = null;
 let tokenInfo: TokenInfo | null = null;
 
 /**
- * Guarda, en cada paso de la generación, el token elegido y su probabilidad.
+ * Guarda la probabilidad de cada token que el modelo eligió.
+ *
  * Tiene que correr después de todos los demás procesadores (en particular el de
  * marcas de tiempo), porque ellos modifican los logits antes de elegir el token.
+ * Como el token se elige después de este paso (y con muestreo no es siempre el más
+ * probable), la probabilidad de cada token se calcula en el paso siguiente, cuando
+ * ya se sabe cuál salió. El último se resuelve con finish().
  */
 class ConfidenceCapture extends LogitsProcessor {
-  steps: { id: number; p: number }[] = [];
+  /** Probabilidad de cada token generado, en orden. */
+  probs: number[] = [];
+  private prev: { data: Float32Array; lse: number } | null = null;
 
-  constructor(private onStep?: (inputIds: bigint[], chosen: number) => void) {
+  /**
+   * @param temperature Con muestreo, Transformers.js divide los logits por la
+   *   temperatura antes de este paso. Se multiplica de vuelta para medir la
+   *   probabilidad real del modelo, no la modificada.
+   */
+  constructor(
+    private temperature: number,
+    private onStep?: (inputIds: bigint[]) => void,
+  ) {
     super();
   }
 
+  private resolve(chosen: number) {
+    if (!this.prev) return;
+    const { data, lse } = this.prev;
+    this.probs.push(Math.exp(data[chosen] * this.temperature - lse));
+    this.prev = null;
+  }
+
   _call(inputIds: bigint[][], logits: Tensor): Tensor {
+    const ids = inputIds[0];
+    this.resolve(Number(ids[ids.length - 1]));
+    this.onStep?.(ids);
+
     const data = logits.data as Float32Array;
+    const t = this.temperature;
     let max = -Infinity;
-    let arg = 0;
-    for (let i = 0; i < data.length; i++) {
-      if (data[i] > max) {
-        max = data[i];
-        arg = i;
-      }
-    }
+    for (let i = 0; i < data.length; i++) if (data[i] * t > max) max = data[i] * t;
     let sum = 0;
-    for (let i = 0; i < data.length; i++) sum += Math.exp(data[i] - max);
-    this.steps.push({ id: arg, p: 1 / sum });
-    this.onStep?.(inputIds[0], arg);
+    for (let i = 0; i < data.length; i++) sum += Math.exp(data[i] * t - max);
+    this.prev = { data, lse: max + Math.log(sum) };
     return logits;
+  }
+
+  /** Resuelve la probabilidad del último token, que no pasa por un paso siguiente. */
+  finish(lastId: number) {
+    this.resolve(lastId);
   }
 }
 
@@ -125,7 +149,8 @@ async function load(msg: Extract<ToWorker, { type: 'load' }>) {
     timestampBegin: gen.no_timestamps_token_id + 1,
     eos,
     rawToken: (id) => idToToken[id] ?? '',
-    decode: (ids) => tok.decode(ids, { skip_special_tokens: true }),
+    // La librería lanza un error con una lista vacía; aquí se devuelve texto vacío.
+    decode: (ids) => (ids.length === 0 ? '' : tok.decode(ids, { skip_special_tokens: true })),
   };
 
   // Una pasada corta en silencio: la tarjeta gráfica compila sus programas la primera vez.
@@ -146,59 +171,99 @@ interface ChunkResult {
 let workUntil: (seconds: number) => number = () => 0;
 
 /** Mediciones por tramo, para entender dónde se va el tiempo. */
-let timings: { audioS: number; tokens: number; firstStepMs: number; totalMs: number }[] = [];
+let timings: { audioS: number; tokens: number; tries: number; firstStepMs: number; totalMs: number }[] = [];
 
 const MAX_NEW_TOKENS = 440; // El decoder admite 448 tokens en total.
 const INIT_TOKENS = 3; // <|startoftranscript|> <|es|> <|transcribe|>
 
+/**
+ * Temperaturas para reintentar un tramo cuando el modelo se queda repitiendo.
+ * Con 0 elige siempre la palabra más probable; con más, elige con algo de azar,
+ * lo que suele sacarlo del bucle. Es lo mismo que hace la versión original de Whisper.
+ */
+const TEMPERATURES = [0, 0.4, 0.8];
+
+interface Attempt {
+  generated: number[];
+  probs: (number | null)[];
+  repeated: boolean;
+}
+
+async function generateOnce(
+  inputFeatures: Tensor,
+  temperature: number,
+  onStep: (ids: bigint[]) => void,
+): Promise<Attempt> {
+  const info = tokenInfo!;
+  const capture = new ConfidenceCapture(temperature || 1, onStep);
+  const repetition = new RepetitionStop(INIT_TOKENS, info);
+
+  // max_new_tokens evita el bucle interno de Transformers.js que vuelve a generar
+  // partes del tramo: ese bucle descartaría tokens y desordenaría las probabilidades.
+  // Los tramos ya miden menos de 30 s, así que no hace falta.
+  const output = (await model!.generate({
+    inputs: inputFeatures,
+    language: 'spanish',
+    task: 'transcribe',
+    return_timestamps: true,
+    max_new_tokens: MAX_NEW_TOKENS,
+    ...(temperature > 0 ? { do_sample: true, temperature, top_k: 50 } : { do_sample: false }),
+    logits_processor: new CaptureLast(capture),
+    stopping_criteria: [repetition],
+  } as any)) as Tensor;
+
+  const all = (output.tolist() as bigint[][])[0].map(Number);
+  capture.finish(all[all.length - 1]);
+  let generated = all.slice(INIT_TOKENS);
+  let probs: (number | null)[] =
+    capture.probs.length === generated.length ? capture.probs : generated.map(() => null);
+
+  // Si el modelo se quedó repitiendo, se corta justo donde empezó la repetición.
+  const textIdx = generated.map((id, i) => (id < info.eos ? i : -1)).filter((i) => i >= 0);
+  const rep = findRepetition(textIdx.map((i) => generated[i]));
+  const hitLimit = generated.length >= MAX_NEW_TOKENS && generated.at(-1) !== info.eos;
+  if (rep != null && rep < textIdx.length) {
+    generated = generated.slice(0, textIdx[rep]);
+    probs = probs.slice(0, textIdx[rep]);
+  }
+  return { generated, probs, repeated: rep != null || hitLimit };
+}
+
 async function transcribeChunk(audio: Float32Array, offset: number, report = true): Promise<ChunkResult> {
   const info = tokenInfo!;
+  const tStart = performance.now();
+  let firstStepMs = 0;
   // Cada vez que el modelo escribe una marca de tiempo sabemos hasta dónde llegó.
   // Se avisa a la página como mucho cuatro veces por segundo.
   let seconds = offset;
   let lastPost = 0;
-  const tStart = performance.now();
-  let firstStepMs = 0;
-  const onStep = (ids: bigint[], chosen: number) => {
+  const onStep = (ids: bigint[]) => {
     if (!firstStepMs) firstStepMs = performance.now() - tStart;
     if (!report) return;
-    if (chosen >= info.timestampBegin) seconds = offset + (chosen - info.timestampBegin) * 0.02;
+    const last = Number(ids[ids.length - 1]);
+    if (last >= info.timestampBegin) seconds = offset + (last - info.timestampBegin) * 0.02;
     const now = performance.now();
     if (now - lastPost < 250) return;
     lastPost = now;
     const text = info.decode(ids.map(Number).filter((id) => id < info.eos).slice(-60));
     post({ type: 'live', seconds, doneWork: workUntil(seconds), text });
   };
-  const capture = new ConfidenceCapture(onStep);
-  const repetition = new RepetitionStop(INIT_TOKENS, info);
+
   const { input_features } = await processor!(audio);
-
-  // max_new_tokens evita el bucle interno de Transformers.js que vuelve a generar
-  // partes del tramo: ese bucle descartaría tokens y desordenaría las probabilidades.
-  // Los tramos ya miden menos de 30 s, así que no hace falta.
-  const output = (await model!.generate({
-    inputs: input_features,
-    language: 'spanish',
-    task: 'transcribe',
-    return_timestamps: true,
-    max_new_tokens: MAX_NEW_TOKENS,
-    logits_processor: new CaptureLast(capture),
-    stopping_criteria: [repetition],
-  } as any)) as Tensor;
-
-  const all = (output.tolist() as bigint[][])[0].map(Number);
-  let generated = all.slice(all.length - capture.steps.length);
-  let probs = generated.map((id, i) => (capture.steps[i]?.id === id ? capture.steps[i].p : null));
-
-  // Si el modelo se quedó repitiendo, se corta justo donde empezó la repetición.
-  const textIdx = generated.map((id, i) => (id < info.eos ? i : -1)).filter((i) => i >= 0);
-  const rep = findRepetition(textIdx.map((i) => generated[i]));
-  const repeated = rep != null;
-  if (rep != null && rep < textIdx.length) {
-    const cut = textIdx[rep];
-    generated = generated.slice(0, cut);
-    probs = probs.slice(0, cut);
+  let best: Attempt | null = null;
+  let tries = 0;
+  for (const temperature of TEMPERATURES) {
+    tries++;
+    const attempt = await generateOnce(input_features, temperature, onStep);
+    const textCount = (a: Attempt) => a.generated.filter((id) => id < info.eos).length;
+    if (!best || textCount(attempt) > textCount(best)) best = attempt;
+    if (!attempt.repeated) {
+      best = attempt;
+      break;
+    }
+    if (report) console.warn(`Tramo en ${offset.toFixed(1)} s: el modelo se repitió, reintentando.`);
   }
+  const { generated, probs, repeated } = best!;
 
   const segments = cleanSegments(tokensToSegments(generated, probs, offset, info));
   const duration = audio.length / SAMPLE_RATE;
@@ -209,15 +274,12 @@ async function transcribeChunk(audio: Float32Array, offset: number, report = tru
   timings.push({
     audioS: Math.round(duration * 10) / 10,
     tokens: generated.length,
+    tries,
     firstStepMs: Math.round(firstStepMs),
     totalMs: Math.round(performance.now() - tStart),
   });
 
-  return {
-    segments,
-    lastTime,
-    repeated: repeated || (generated.length >= MAX_NEW_TOKENS && generated.at(-1) !== info.eos),
-  };
+  return { segments, lastTime, repeated };
 }
 
 async function transcribe(audio: Float32Array) {

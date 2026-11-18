@@ -3,5 +3,9 @@
   "compatibility_date": "2026-08-26",
   // La página es estática: Cloudflare solo sirve los archivos que deja `npm run build`.
   "build": { "command": "npm run build" },
-  "assets": { "directory": "./dist" }
+  "assets": { "directory": "./dist" },
+  // Dirección propia. Cloudflare crea el registro DNS y el certificado al publicar.
+  "routes": [{ "pattern": "transcribe.andradereyes.cl", "custom_domain": true }],
+  // Sin la dirección por defecto de workers.dev.
+  "workers_dev": false
 }

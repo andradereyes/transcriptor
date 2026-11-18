@@ -84,7 +84,12 @@ button:focus-visible, .model:focus-visible, .pick:focus-within { outline: 2px so
   box-shadow: 0 18px 40px -24px rgb(30 20 40 / .55);
 }
 @media (min-width: 641px) {
-  body.has-text .stage { position: sticky; top: 12px; z-index: 5; }
+  /* La sombra sin desenfoque de arriba tapa con el color de fondo el espacio sobre el
+     panel, para que el texto no se vea pasar por ahí al hacer scroll. */
+  body.has-text .stage {
+    position: sticky; top: 12px; z-index: 5;
+    box-shadow: 0 -12px 0 0 var(--bg), 0 -24px 0 0 var(--bg), 0 18px 40px -24px rgb(30 20 40 / .55);
+  }
 }
 
 .stage-top { display: flex; align-items: center; gap: 12px; min-height: 28px; }

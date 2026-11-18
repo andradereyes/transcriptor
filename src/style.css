@@ -253,12 +253,36 @@ body[data-state='ready'] .range-hint { display: block; }
   font: 700 16px var(--display); padding: 14px 22px; border-radius: 10px;
 }
 .go:hover:not(:disabled) { filter: brightness(1.06); }
-.device-note { margin: 10px 2px 0; font-size: 13px; color: var(--stage-muted); }
+.device-note { margin: 10px 2px 0; font-size: 13px; color: var(--stage-muted); align-items: center; gap: 6px; }
+/* ⓘ con una ventanita de explicación al pasar el mouse o al tocarlo. */
+.info { position: relative; display: inline-grid; place-items: center; cursor: help; color: var(--stage-muted); border-radius: 50%; }
+.info svg { width: 17px; height: 17px; }
+.info:hover, .info:focus { color: var(--accent); outline: none; }
+.tip {
+  position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%);
+  width: min(320px, 80vw); z-index: 40; display: none;
+  background: var(--stage-ink); color: var(--stage); border-radius: 10px; padding: 12px 14px;
+  font: 13px/1.5 var(--text); text-align: left; cursor: auto;
+  box-shadow: 0 12px 28px -12px rgb(0 0 0 / .5);
+  animation: pop-in .15s ease;
+}
+.tip strong { display: block; font: 700 13px var(--display); margin: 0 0 2px; }
+.tip strong:not(:first-child) { margin-top: 8px; }
+.info:hover .tip, .info:focus .tip, .info:focus-within .tip { display: block; }
+@media (max-width: 640px) { .tip { left: auto; right: -12px; transform: none; } }
+
+.resume-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 12px; padding: 8px 8px 8px 14px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font: 600 14px var(--display); animation: rise-in .3s ease both;
+}
+body:not([data-state='done']) .resume-row { display: none; }
 
 /* Transcribiendo */
 .status { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .status-title { font: 650 17px var(--display); }
-body[data-state='working'] .status-title::after {
+body[data-state='working']:not(.is-paused) .status-title::after {
   content: ''; display: inline-block; width: 1.2em; text-align: left;
   animation: dots 1.4s steps(4, end) infinite;
 }
@@ -451,7 +475,7 @@ body[data-state='working'] .status-title::after {
 ::view-transition-old(stage), ::view-transition-new(stage) { animation-duration: .45s; }
 ::view-transition-group(stage) { animation-duration: .45s; animation-timing-function: cubic-bezier(.3, .7, .2, 1); }
 @media (prefers-reduced-motion: reduce) {
-  .toast, body[data-state='working'] .status-title::after { animation: none; }
+  .toast, body[data-state='working']:not(.is-paused) .status-title::after { animation: none; }
   .stage-bottom, .range-hint, .device-note, .para, .pop, .error, .settings { animation: none; }
   .stage-bg, .wave-box canvas { transition: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }

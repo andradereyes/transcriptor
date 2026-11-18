@@ -107,7 +107,26 @@
             <svg viewBox="0 0 24 24"><path d="M13.3 5.3a1 1 0 0 1 1.4 0l6 6a1 1 0 0 1 0 1.4l-6 6a1 1 0 0 1-1.4-1.4l4.3-4.3H4a1 1 0 1 1 0-2h13.6l-4.3-4.3a1 1 0 0 1 0-1.4Z"/></svg>
           </button>
         </div>
-        <p class="device-note only-ready" id="device-note" hidden></p>
+        <p class="device-note only-ready" id="device-note" hidden>
+          <span>En este dispositivo la transcripción va a ser lenta.</span>
+          <span class="info" tabindex="0" role="button" aria-label="Más información" aria-describedby="device-tip">
+            <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 8a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1Zm0-4a1.25 1.25 0 1 0 0 2.5A1.25 1.25 0 0 0 12 6Z"/></svg>
+            <span class="tip" id="device-tip" role="tooltip">
+              <strong>¿Por qué?</strong>
+              Tu navegador no puede usar la tarjeta gráfica (le falta WebGPU), así que el modelo trabaja solo con el
+              procesador. Pasa con navegadores antiguos, con algunos celulares y con Firefox o Safari.
+              <strong>Qué puedes hacer</strong>
+              Usa Chrome o Edge actualizados, de preferencia en un computador. Si no puedes, elige el modelo
+              Rápido o transcribe solo una parte del audio.
+            </span>
+          </span>
+        </p>
+
+        <!-- Después de detener: desde dónde se puede seguir -->
+        <div class="resume-row" id="resume-row" hidden>
+          <span id="resume-text"></span>
+          <button class="chip-btn accent" id="continue"></button>
+        </div>
 
         <!-- Reproductor y revisión: mientras transcribe y al terminar -->
         <div class="stage-bottom only-listen">
@@ -135,7 +154,6 @@
             </span>
           </div>
 
-          <button class="chip-btn accent" id="continue" hidden></button>
           <span class="spacer"></span>
           <button class="tool" id="copy" title="Copiar texto">
             <svg viewBox="0 0 24 24"><path d="M9 3h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v11h9V5H9ZM4 8a1 1 0 0 1 1 1v10a1 1 0 0 0 1 1h9a1 1 0 1 1 0 2H6a3 3 0 0 1-3-3V9a1 1 0 0 1 1-1Z"/></svg>

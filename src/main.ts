@@ -120,10 +120,7 @@ async function detectDevice() {
   const forced = Number(new URLSearchParams(location.search).get('lote'));
   if (forced >= 1 && forced <= 8) batch = Math.floor(forced);
 
-  if (device !== 'webgpu') {
-    deviceNote.hidden = false;
-    deviceNote.textContent = 'Sin aceleración en este navegador: va a ir lento.';
-  }
+  deviceNote.hidden = device === 'webgpu';
 }
 
 /* ---------- Modelos ---------- */
@@ -400,12 +397,13 @@ async function prepareModel(model: ModelKey) {
 async function transcribeRange(from: number, to: number, audio: Float32Array | null) {
   setState('working');
   stoppedAt = null;
-  continueBtn.hidden = true;
+  resumeRow.hidden = true;
   pauseBtn.textContent = 'Pausar';
   pauseBtn.disabled = false;
   stopBtn.disabled = false;
   const span = Math.max(0.001, to - job.start);
   const show = (seconds: number, left: string) => {
+    lastShown = { seconds, to };
     setStage('Transcribiendo', `${formatTime(seconds)} de ${formatTime(to)}${left}`, (seconds - job.start) / span);
     wave.setDone(job.start, seconds);
   };
@@ -418,15 +416,18 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
   // primero incluye costos de arranque, y los silencios se saltan casi sin costo.
   let ref: { t: number; work: number } | null = null;
   const showProgress = (seconds: number, doneWork: number) => {
+    if (paused || stopping) return;
     let left = '';
-    if (paused) left = ' · en pausa';
-    else if (ref && doneWork - ref.work > 20 && totalWork > 0) {
+    if (ref && doneWork - ref.work > 20 && totalWork > 0) {
       const rate = (doneWork - ref.work) / ((performance.now() - ref.t) / 1000);
       left = ` · quedan ${formatMinutes((totalWork - doneWork) / rate)}`;
     }
     show(seconds, left);
   };
   paused = false;
+  lastShown = { seconds: from, to };
+  wave.setCoverage(job.start, to);
+  wave.setStopMark(null);
   send({ type: 'transcribe', audio, batch, start: from, end: to }, audio ? [audio.buffer] : []);
   const done = await until('done', (msg) => {
     if (msg.type === 'progress') {
@@ -436,7 +437,7 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
       if (!ref && msg.doneWork > 0) ref = { t: performance.now(), work: msg.doneWork };
       showProgress(msg.doneSeconds, msg.doneWork);
       setPending(msg.doneSeconds < to && !stopping ? msg.doneSeconds : null, '');
-    } else if (msg.type === 'live') {
+    } else if (msg.type === 'live' && !paused && !stopping) {
       showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
       setPending(lastDone, msg.text.trim());
     }
@@ -448,9 +449,13 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
   wave.setPulse(false);
   setState('done');
   stoppedAt = done.stoppedAt;
+  document.body.classList.remove('is-paused');
+  wave.setCoverage(job.start, stoppedAt ?? job.end);
+  wave.setStopMark(stoppedAt);
   if (stoppedAt == null) announceDone();
   if (stoppedAt != null) {
-    continueBtn.hidden = false;
+    resumeRow.hidden = false;
+    $('resume-text').textContent = `Transcrito hasta ${formatTime(stoppedAt)}.`;
     continueBtn.textContent = `Seguir desde ${formatTime(stoppedAt)}`;
   }
   wave.setDone(0, audioEl.currentTime);
@@ -492,21 +497,38 @@ function fail(err: unknown) {
 const pauseBtn = $<HTMLButtonElement>('pause');
 const stopBtn = $<HTMLButtonElement>('stop');
 const continueBtn = $<HTMLButtonElement>('continue');
+const resumeRow = $<HTMLElement>('resume-row');
 let paused = false;
 let stopping = false;
+
+/** Último avance mostrado, para volver a mostrarlo al seguir después de una pausa. */
+let lastShown = { seconds: 0, to: 0 };
 
 pauseBtn.addEventListener('click', () => {
   paused = !paused;
   send({ type: paused ? 'pause' : 'resume' });
   pauseBtn.textContent = paused ? 'Seguir' : 'Pausar';
-  workDetail.textContent = paused ? 'Pausando al terminar este tramo…' : workDetail.textContent;
+  document.body.classList.toggle('is-paused', paused);
+  wave.setPulse(!paused);
+  if (paused) {
+    // El tramo que se estaba procesando se descarta y se repite al seguir.
+    setPending(null, '');
+    setStage('En pausa', `Quedó en ${formatTime(lastShown.seconds)}. Toca «Seguir» para continuar.`, null);
+    workPercent.textContent = `${Math.floor(((lastShown.seconds - job.start) / Math.max(0.001, lastShown.to - job.start)) * 100)}%`;
+  } else {
+    setPending(lastShown.seconds, '');
+    setStage('Transcribiendo', `${formatTime(lastShown.seconds)} de ${formatTime(lastShown.to)}`, null);
+  }
 });
 stopBtn.addEventListener('click', () => {
   stopping = true;
   send({ type: 'stop' });
   pauseBtn.disabled = true;
   stopBtn.disabled = true;
-  workDetail.textContent = 'Deteniendo al terminar este tramo…';
+  wave.setPulse(false);
+  setPending(null, '');
+  document.body.classList.add('is-paused');
+  setStage('Deteniendo', 'Se guarda lo transcrito hasta ahora', null);
 });
 continueBtn.addEventListener('click', () => void continueFrom());
 
@@ -541,7 +563,7 @@ newBtn.addEventListener('click', () => {
   resetText();
   stoppedAt = null;
   selection = null;
-  continueBtn.hidden = true;
+  resumeRow.hidden = true;
   audioEl.pause();
   clearFile();
   renderModels();

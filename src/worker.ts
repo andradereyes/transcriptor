@@ -4,6 +4,7 @@ import {
   AutoTokenizer,
   LogitsProcessor,
   LogitsProcessorList,
+  StoppingCriteria,
   WhisperForConditionalGeneration,
   env,
   type PreTrainedTokenizer,
@@ -126,6 +127,19 @@ class KeepLast extends LogitsProcessorList {
   }
 }
 
+/**
+ * Pausar o detener interrumpe al instante el lote en curso: la generación se corta y
+ * ese lote se descarta. Al seguir, se vuelve a transcribir desde su inicio.
+ */
+let interrupt = false;
+class Interrupted extends Error {}
+
+class InterruptStop extends StoppingCriteria {
+  _call(inputIds: (number | bigint)[][]): boolean[] {
+    return inputIds.map(() => interrupt);
+  }
+}
+
 async function load(msg: Extract<ToWorker, { type: 'load' }>) {
   const info = MODELS.find((m) => m.key === msg.model)!;
   const t0 = performance.now();
@@ -243,7 +257,9 @@ async function generate(
     max_new_tokens: MAX_NEW_TOKENS,
     ...(temperature > 0 ? { do_sample: true, temperature, top_k: 50 } : { do_sample: false }),
     logits_processor: new KeepLast(finish, capture),
+    stopping_criteria: [new InterruptStop()],
   } as any)) as Tensor;
+  if (interrupt) throw new Interrupted();
 
   const rows = (output.tolist() as bigint[][]).map((r) => r.map(Number));
   capture.finish(rows.map((r) => r[r.length - 1]));
@@ -305,7 +321,7 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
   try {
     attempts = await generate(stack(features), 0, onStep);
   } catch (err) {
-    if (pieces.length === 1) throw err;
+    if (pieces.length === 1 || err instanceof Interrupted) throw err;
     // Probablemente sin memoria para el lote: se sigue de a un tramo.
     console.warn('Lote demasiado grande, se sigue de a un tramo.', err);
     batchSize = 1;
@@ -358,6 +374,7 @@ let wake: (() => void) | null = null;
 /** Entre lote y lote: espera si está en pausa. Devuelve true si se pidió detener. */
 async function checkpoint(): Promise<boolean> {
   while (paused && !stopRequested) await new Promise<void>((r) => (wake = r));
+  if (!stopRequested) interrupt = false;
   return stopRequested;
 }
 
@@ -366,6 +383,7 @@ async function transcribe(input: Float32Array | null, batch: number, rangeStart:
   timings = [];
   paused = false;
   stopRequested = false;
+  interrupt = false;
   if (input) fullAudio = input;
   const audio = fullAudio!;
   batchSize = Math.max(1, Math.floor(batch));
@@ -415,6 +433,7 @@ async function transcribe(input: Float32Array | null, batch: number, rangeStart:
       break;
     }
     // Juntar los próximos tramos hasta tener un lote de tramos con voz.
+    const groupStart = i;
     const group: Chunk[] = [];
     let voicedCount = 0;
     while (i < chunks.length && voicedCount < batchSize) {
@@ -423,17 +442,27 @@ async function transcribe(input: Float32Array | null, batch: number, rangeStart:
       if (needsModel(c)) voicedCount++;
     }
     const toRun = group.filter(needsModel);
-    const results = toRun.length
-      ? await runPieces(toRun.map(piece), toRun.map((c) => c.start / SAMPLE_RATE))
-      : [];
+    const done: Segment[][] = [];
+    try {
+      const results = toRun.length
+        ? await runPieces(toRun.map(piece), toRun.map((c) => c.start / SAMPLE_RATE))
+        : [];
+      for (const c of group) {
+        const idx = toRun.indexOf(c);
+        done.push(idx >= 0 ? await complete(c.start, c.end, results[idx]) : []);
+      }
+    } catch (err) {
+      if (!(err instanceof Interrupted)) throw err;
+      // Se pausó o se detuvo en medio del lote: se descarta y se repite desde su inicio.
+      i = groupStart;
+      continue;
+    }
 
     // Entregar los resultados en orden.
-    for (const c of group) {
-      const idx = toRun.indexOf(c);
-      const segments = idx >= 0 ? await complete(c.start, c.end, results[idx]) : [];
+    group.forEach((c, k) => {
       const doneSeconds = c.end / SAMPLE_RATE;
-      post({ type: 'progress', doneSeconds, totalSeconds, doneWork: workUntil(doneSeconds), totalWork, segments });
-    }
+      post({ type: 'progress', doneSeconds, totalSeconds, doneWork: workUntil(doneSeconds), totalWork, segments: done[k] });
+    });
   }
 
   post({ type: 'done', ms: performance.now() - t0, timings, stoppedAt });
@@ -442,9 +471,14 @@ async function transcribe(input: Float32Array | null, batch: number, rangeStart:
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
   try {
     const msg = e.data;
-    if (msg.type === 'pause') paused = true;
-    else if (msg.type === 'resume' || msg.type === 'stop') {
-      if (msg.type === 'stop') stopRequested = true;
+    if (msg.type === 'pause') {
+      paused = true;
+      interrupt = true;
+    } else if (msg.type === 'resume' || msg.type === 'stop') {
+      if (msg.type === 'stop') {
+        stopRequested = true;
+        interrupt = true;
+      }
       paused = false;
       wake?.();
       wake = null;

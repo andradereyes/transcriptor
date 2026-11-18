@@ -90,6 +90,8 @@ export class Waveform {
     this.playhead = null;
     this.marks = [];
     this.selection = null;
+    this.coverage = null;
+    this.stopMark = null;
     this.view = { start: 0, end: duration };
     this.emitView();
     this.draw();
@@ -133,6 +135,21 @@ export class Waveform {
       };
       this.raf = requestAnimationFrame(tick);
     } else this.draw();
+  }
+
+  /** Parte del audio que se transcribe (o ya quedó transcrita). Fuera de ella, la onda se ve tenue. */
+  private coverage: { from: number; to: number } | null = null;
+  /** Punto donde se detuvo la transcripción, desde donde se puede seguir. */
+  private stopMark: number | null = null;
+
+  setCoverage(from: number, to: number) {
+    this.coverage = { from, to };
+    this.draw();
+  }
+
+  setStopMark(seconds: number | null) {
+    this.stopMark = seconds;
+    this.draw();
   }
 
   /** Vuelve a dibujar (por ejemplo, al cambiar el tema o el color). */
@@ -345,9 +362,14 @@ export class Waveform {
       let fill = idle;
       if (sel ? mid0 >= sel.start && mid0 <= sel.end : this.mode === 'select') fill = selected;
       if (mid0 >= this.done.from && mid0 < this.done.to) fill = doneColor;
+      // Fuera de lo que se transcribe, la onda queda tenue (en modo reproductor).
+      const cov = this.coverage;
+      const outside = this.mode === 'play' && cov && (mid0 < cov.from || mid0 > cov.to);
+      ctx.globalAlpha = outside ? 0.3 : 1;
       ctx.fillStyle = fill;
       ctx.fillRect(x, mid - bh, bar, bh * 2);
     }
+    ctx.globalAlpha = 1;
 
     const toX = (sec: number) => ((sec - start) / span) * w;
 
@@ -365,6 +387,19 @@ export class Waveform {
         if (m.time < start - 1 || m.time > this.view.end + 1) continue;
         ctx.fillRect(Math.round(toX(m.time)) - 1, y, 2, LANE);
       }
+    }
+
+    // Dónde se detuvo: línea punteada del color de acento con una banderita arriba.
+    if (this.mode === 'play' && this.stopMark != null && this.stopMark >= start && this.stopMark <= this.view.end) {
+      const x = Math.round(toX(this.stopMark));
+      ctx.fillStyle = doneColor;
+      for (let y = 0; y < waveH; y += 6) ctx.fillRect(x - 1, y, 2, 3);
+      ctx.beginPath();
+      ctx.moveTo(x + 1, 0);
+      ctx.lineTo(x + 10, 4);
+      ctx.lineTo(x + 1, 8);
+      ctx.closePath();
+      ctx.fill();
     }
 
     // Pulso en el borde de lo transcrito: una línea que late.

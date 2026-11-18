@@ -143,6 +143,7 @@ body:not([data-state='ready']) .file-name { cursor: default; pointer-events: non
 .wave-box { position: relative; height: 140px; margin: 14px 0 16px; }
 .wave-box canvas { width: 100%; height: 100%; display: block; touch-action: pan-y; transition: opacity .6s ease; }
 body[data-state='empty'] #wave, body[data-state='opening'] #wave, body[data-state='preparing'] #wave { opacity: 0; }
+/* Sobre el fondo de color, los controles con fondo propio van algo translúcidos. */
 /* Antes de transcribir, lo que suena se marca con el color de acento (los bordes del tramo van en negro). */
 body[data-state='ready'] #wave { --playhead: var(--accent); }
 
@@ -198,7 +199,6 @@ body[data-state='working'] .only-listen { margin-top: 14px; padding-top: 14px; b
 body:not([data-state='done']) .only-done-inline { display: none; }
 .only-working { display: none; }
 body[data-state='working'] .only-working { display: inline-flex; }
-body[data-state='working'] .status-live { display: flex; }
 .work-actions { gap: 6px; }
 /* Escuchar y elegir un tramo antes de transcribir */
 .range-row { display: none; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin: -4px 0 8px; }
@@ -217,8 +217,13 @@ body[data-state='ready'] .range-row { display: flex; }
 }
 .range-field input:focus { outline: none; border-color: var(--accent); }
 .range-field input.bad { border-color: var(--danger); }
-.here { font: 600 12px var(--display); color: var(--stage-muted); padding: 5px 7px; border-radius: 6px; }
-.here:hover { color: var(--stage-ink); background: var(--stage-2); }
+.here {
+  display: inline-flex; align-items: center; gap: 3px;
+  font: 650 12.5px var(--display); color: var(--stage-ink); background: var(--stage-2);
+  padding: 5px 9px 5px 6px; border-radius: 7px;
+}
+.here svg { width: 15px; height: 15px; color: var(--accent); }
+.here:hover { background: var(--stage-line); }
 .range-all { font: 600 12.5px var(--display); color: var(--stage-muted); text-decoration: underline; text-underline-offset: 2px; padding: 0; }
 .range-all:hover { color: var(--accent); }
 .range-hint { margin: 0 2px 12px; font-size: 12.5px; color: var(--stage-muted); display: none; }
@@ -235,6 +240,7 @@ body[data-state='ready'] .range-hint { display: block; }
 .model .label { font: 650 15px/1.25 var(--display); display: flex; align-items: center; gap: 6px; }
 .model .meta { font-size: 12.5px; opacity: .8; display: flex; gap: 6px; align-items: baseline; }
 .model .tag {
+  align-self: flex-start; margin: 2px 0;
   font: 700 10.5px var(--display); text-transform: uppercase; letter-spacing: .05em;
   color: var(--accent-ink); background: var(--accent); padding: 1px 5px; border-radius: 4px;
 }
@@ -258,21 +264,6 @@ body[data-state='working'] .status-title::after {
 }
 @keyframes dots {
   0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; }
-}
-/* Últimas palabras que va escribiendo el modelo: se recorta por la izquierda. */
-.status-live {
-  margin-top: 4px; font-size: 14px; color: var(--stage-ink); opacity: .85;
-  overflow: hidden; white-space: nowrap;
-}
-/* Cuando el texto se recortó por la izquierda, el borde izquierdo se desvanece. */
-.status-live.cut {
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 3em);
-  mask-image: linear-gradient(90deg, transparent, #000 3em);
-}
-.status-live:empty, .status-live:has(span:empty) { display: none !important; }
-.status-live span::after {
-  content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 2px;
-  background: var(--accent); vertical-align: text-bottom; animation: blink 1s steps(1) infinite;
 }
 .status-detail { font-size: 14px; color: var(--stage-muted); font-variant-numeric: tabular-nums; }
 .percent { font: 700 34px/1 var(--display); color: var(--accent); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
@@ -399,7 +390,7 @@ body[data-state='working'] .status-title::after {
   .file-name { min-width: 30%; }
   .model { padding: 8px 9px; }
   .model .meta:not(.cached) { display: none; }
-  .model .label { flex-wrap: wrap; gap: 2px 6px; font-size: 14.5px; }
+  .model .label { font-size: 14.5px; }
   .model .tag { font-size: 9.5px; padding: 1px 4px; }
   .tag-prefix { display: none; }
   .zoom-range { display: none; }

@@ -73,7 +73,6 @@
           <div class="status">
             <span class="status-title" id="work-title"></span>
             <span class="status-detail" id="work-detail"></span>
-            <span class="status-live only-working" id="work-live"><span id="work-live-text"></span></span>
           </div>
           <span class="percent" id="work-percent"></span>
           <span class="work-actions only-working">
@@ -91,16 +90,16 @@
           <span class="range-field">
             <label for="range-from">Desde</label>
             <input id="range-from" inputmode="decimal" autocomplete="off" placeholder="0:00" />
-            <button class="here" id="here-from" title="Usar el momento que está sonando">Aquí</button>
+            <button class="here" id="here-from" title="Poner como inicio el momento que está sonando"><svg viewBox="0 0 24 24"><path d="M11 3h2v3.3a3 3 0 1 1-2 0V3Zm0 11h2v7h-2v-7Z"/></svg>Marcar</button>
           </span>
           <span class="range-field">
             <label for="range-to">Hasta</label>
             <input id="range-to" inputmode="decimal" autocomplete="off" />
-            <button class="here" id="here-to" title="Usar el momento que está sonando">Aquí</button>
+            <button class="here" id="here-to" title="Poner como fin el momento que está sonando"><svg viewBox="0 0 24 24"><path d="M11 3h2v3.3a3 3 0 1 1-2 0V3Zm0 11h2v7h-2v-7Z"/></svg>Marcar</button>
           </span>
           <button class="range-all" id="range-all" hidden>Todo el audio</button>
         </div>
-        <p class="range-hint only-ready" id="range-hint">Toca la onda para escuchar · arrastra para elegir un tramo</p>
+        <p class="range-hint only-ready" id="range-hint">Toca la onda para escuchar · arrastra para elegir un tramo · «Marcar» usa el momento que está sonando</p>
         <div class="stage-bottom only-ready">
           <div class="models" id="models" role="radiogroup" aria-label="Modelo"></div>
           <button class="go" id="start" disabled>

@@ -343,7 +343,7 @@ export class Waveform {
       const bh = Math.max(1.5, Math.min(1, v) * (mid - 2));
       const mid0 = (t0 + t1) / 2;
       let fill = idle;
-      if (sel && mid0 >= sel.start && mid0 <= sel.end) fill = selected;
+      if (sel ? mid0 >= sel.start && mid0 <= sel.end : this.mode === 'select') fill = selected;
       if (mid0 >= this.done.from && mid0 < this.done.to) fill = doneColor;
       ctx.fillStyle = fill;
       ctx.fillRect(x, mid - bh, bar, bh * 2);
@@ -367,19 +367,13 @@ export class Waveform {
       }
     }
 
-    // Pulso en el borde de lo transcrito: una franja de luz que late.
+    // Pulso en el borde de lo transcrito: una línea que late.
     if (this.pulse && this.done.to > this.done.from && this.done.to >= start && this.done.to <= this.view.end) {
       const x = toX(this.done.to);
       const beat = 0.5 + 0.5 * Math.sin(performance.now() / 260);
-      const glow = ctx.createLinearGradient(x - 26, 0, x + 6, 0);
-      glow.addColorStop(0, 'rgba(0,0,0,0)');
-      glow.addColorStop(1, doneColor);
-      ctx.globalAlpha = 0.18 + 0.32 * beat;
-      ctx.fillStyle = glow;
-      ctx.fillRect(x - 26, 0, 32, waveH);
-      ctx.globalAlpha = 0.6 + 0.4 * beat;
+      ctx.globalAlpha = 0.35 + 0.65 * beat;
       ctx.fillStyle = doneColor;
-      ctx.fillRect(Math.round(x) - 1, 2, 2, waveH - 4);
+      ctx.fillRect(Math.round(x) - 1, 0, 2, waveH);
       ctx.globalAlpha = 1;
     }
 

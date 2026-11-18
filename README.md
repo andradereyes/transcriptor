@@ -9,8 +9,8 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 ## Qué hace
 
 - **Transcribe en español**, sin detección automática de idioma (la detección se equivoca con muletillas y frases cortas).
-- **Muestra la forma de onda del audio.** Antes de transcribir se puede escuchar y elegir un tramo: arrastrando sobre la onda, escribiendo el minuto en «Desde» y «Hasta» o con el botón «Aquí».
-- **El texto aparece mientras avanza**, con las últimas palabras que va escribiendo el modelo. Se puede pausar, detener y seguir después desde donde quedó.
+- **Muestra la forma de onda del audio.** Antes de transcribir se puede escuchar y elegir un tramo: arrastrando sobre la onda, escribiendo el minuto en «Desde» y «Hasta» o con «Marcar», que usa el momento que está sonando.
+- **El texto aparece mientras avanza.** Se puede pausar, detener y seguir después desde donde quedó.
 - **Marca las palabras dudosas**, las que el modelo no está seguro de haber oído bien, para revisar solo esas. Se elige cuántas marcar: pocas, normal o muchas. También aparecen como rayitas bajo la onda.
 - **Permite corregir en la página.** Al tocar una palabra suena ese momento y se puede corregir. «Revisar» recorre las dudosas una por una. Se pueden unir palabras («Lolla palooza» → «Lollapalooza») y aplicar una corrección a todas las veces que aparece, incluidas las que lleguen después.
 - **Funciona como reproductor:** play, ±10 s, velocidad, zoom en la onda (botones, pellizco o Ctrl + rueda; Shift + rueda o arrastrar para moverse) y resaltado de la frase que suena.

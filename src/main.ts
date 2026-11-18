@@ -64,8 +64,9 @@ function setState(state: State) {
   // de etapa ya entran con fundidos de CSS; la transición se usa solo cuando el panel sube.
   document.body.dataset.state = state;
   wave.mode = state === 'ready' ? 'select' : state === 'working' || state === 'done' ? 'play' : 'none';
-  // El fondo animado se ve mientras no hay onda que mostrar.
-  stageBg.setActive(state === 'empty' || state === 'opening' || state === 'preparing');
+  wave.redraw();
+  // El fondo se ve siempre; se mueve solo cuando el modelo no está trabajando.
+  stageBg.set(true, state !== 'working' && state !== 'done');
 }
 
 function state(): State {
@@ -139,7 +140,8 @@ function renderModels() {
     el.setAttribute('role', 'radio');
     el.dataset.key = m.key;
     el.innerHTML =
-      `<span class="label">${m.name}${m.key === recommended ? '<span class="tag">Recomendado</span>' : ''}</span>` +
+      `<span class="label">${m.name}</span>` +
+      (m.key === recommended ? '<span class="tag">Recomendado</span>' : '') +
       `<span class="meta">${m.hint}</span>`;
     const choose = () => {
       selected = m.key;
@@ -409,7 +411,6 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
   };
   show(from, '');
   setPending(from, '');
-  liveText.textContent = '';
   wave.setPulse(true);
   let lastDone = from;
   let totalWork = 0;
@@ -438,14 +439,12 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
     } else if (msg.type === 'live') {
       showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
       setPending(lastDone, msg.text.trim());
-      showLive(msg.text.trim());
     }
   });
   stopping = false;
   paused = false;
 
   setPending(null, '');
-  liveText.textContent = '';
   wave.setPulse(false);
   setState('done');
   stoppedAt = done.stoppedAt;
@@ -476,7 +475,6 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
 function fail(err: unknown) {
   console.error(err);
   wave.setPulse(false);
-  liveText.textContent = '';
   setPending(null, '');
   worker?.terminate();
   worker = null;
@@ -1131,16 +1129,6 @@ $('download').addEventListener('click', () => {
 
 /* ---------- Aviso al terminar ---------- */
 
-const liveText = $<HTMLElement>('work-live-text');
-const liveBox = $<HTMLElement>('work-live');
-
-/** Últimas palabras que escribe el modelo: las que caben, recortando por la izquierda. */
-function showLive(text: string) {
-  const fits = Math.max(20, Math.floor(liveBox.clientWidth / 7.2));
-  const cut = text.length > fits;
-  liveText.textContent = cut ? text.slice(-fits).replace(/^\S*\s/, '') : text;
-  liveBox.classList.toggle('cut', cut);
-}
 const soundOn = $<HTMLInputElement>('sound-on');
 soundOn.checked = localStorage.getItem('sonido') !== 'no';
 soundOn.addEventListener('change', () => localStorage.setItem('sonido', soundOn.checked ? 'si' : 'no'));

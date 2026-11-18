@@ -1,8 +1,8 @@
 /**
  * Fondo animado del panel, como el de RomSync: degradado del color de acento, una
  * «cinta de seda» de muchas líneas finas que ondulan juntas y chispas que suben y
- * titilan. Se ve mientras no hay onda que mostrar (al inicio, abriendo el audio y
- * preparando el modelo) y se detiene el resto del tiempo para no gastar batería.
+ * titilan. Se mueve al inicio, al elegir el audio y mientras se prepara el modelo;
+ * mientras se transcribe y al terminar queda quieto para no gastar recursos.
  */
 
 type Rgb = [number, number, number];
@@ -34,19 +34,26 @@ export class StageBackground {
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
 
-  /** Enciende o apaga la animación. Apagado, el canvas se desvanece con CSS. */
-  setActive(on: boolean) {
-    this.canvas.classList.toggle('on', on);
-    if (on === this.running) return;
-    this.running = on;
+  /**
+   * Muestra el fondo y decide si se mueve. Mientras se transcribe queda quieto (un solo
+   * cuadro dibujado), para no restarle rendimiento al modelo.
+   */
+  set(visible: boolean, animated: boolean) {
+    this.canvas.classList.toggle('on', visible);
+    const run = visible && animated;
+    if (run === this.running) {
+      if (visible && !run) this.draw();
+      return;
+    }
+    this.running = run;
     cancelAnimationFrame(this.raf);
-    if (on) {
+    if (run) {
       const tick = () => {
         this.draw();
         this.raf = requestAnimationFrame(tick);
       };
       this.raf = requestAnimationFrame(tick);
-    }
+    } else if (visible) this.draw();
   }
 
   draw() {

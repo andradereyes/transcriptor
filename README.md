@@ -16,7 +16,7 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 - **Recuerda las correcciones.** Las que se marcan con «recordar» se aplican solas en lo que siga llegando y en los próximos audios. Quedan guardadas en el navegador y se pueden borrar en Ajustes.
 - **Funciona como reproductor:** play, ±10 s, velocidad, zoom en la onda (botones, pellizco o Ctrl + rueda; Shift + rueda o arrastrar para moverse) y resaltado de la frase que suena.
 - **Avisa al terminar** con un sonido corto, que se puede apagar.
-- **Otra parte del mismo audio:** al terminar se puede transcribir otro tramo; el texto nuevo queda en su lugar según el minuto.
+- **Otra parte del mismo audio:** al terminar se puede transcribir lo que falta (todo o un tramo). Lo ya transcrito se ve en color en la onda y se salta; el texto nuevo queda en su lugar según el minuto.
 - **Historial:** las últimas 30 transcripciones quedan guardadas en el navegador, con sus correcciones (el audio no se guarda: para escuchar, se vuelve a abrir).
 - **Botón atrás:** cierra lo que esté abierto, pide confirmación antes de detener y vuelve al inicio, en vez de salir de la página.
 - **Exporta:** copia el texto o lo descarga en Word (`.docx`), texto (`.txt`) o subtítulos (`.srt`), con o sin minutos.

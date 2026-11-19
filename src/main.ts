@@ -371,11 +371,11 @@ async function run() {
 
   errorBox.hidden = true;
   closeEditor();
-  job = selection ?? { start: 0, end: duration };
-  // Con «Transcribir otra parte» se conserva el texto: solo se quita lo que ya había en
-  // el tramo elegido, que se vuelve a transcribir.
-  if (appendMode) removeTextBetween(job.start, job.end);
-  else {
+  // Con «Transcribir otra parte» se conserva el texto y se transcribe solo lo que falta
+  // dentro del tramo elegido; lo ya transcrito se salta.
+  const parts = appendMode ? missingParts(selection) : [selection ?? { start: 0, end: duration }];
+  job = parts[0] ?? { start: 0, end: 0 };
+  if (!appendMode) {
     resetText();
     currentId = crypto.randomUUID();
   }
@@ -387,7 +387,14 @@ async function run() {
 
   try {
     await prepareModel(selected);
-    await transcribeRecovering(job.start, job.end, audio);
+    let first: Float32Array | null = audio;
+    for (let i = 0; i < parts.length; i++) {
+      job = parts[i];
+      // El audio se entrega al worker la primera vez; después lo conserva.
+      await transcribeRecovering(job.start, job.end, first, i === parts.length - 1);
+      first = null;
+      if (stoppedAt != null) break;
+    }
     releaseModel();
   } catch (err) {
     fail(err);
@@ -494,11 +501,11 @@ let doneUpTo = 0;
  * largos), reinicia el modelo para liberarla y sigue desde donde quedó, sin perder el texto.
  * Solo reintenta si el intento anterior avanzó algo.
  */
-async function transcribeRecovering(from: number, to: number, audio: Float32Array | null) {
+async function transcribeRecovering(from: number, to: number, audio: Float32Array | null, last = true) {
   for (let restarts = 0; ; restarts++) {
     doneUpTo = from;
     try {
-      await transcribeRange(from, to, audio);
+      await transcribeRange(from, to, audio, last);
       return;
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
@@ -519,7 +526,7 @@ async function transcribeRecovering(from: number, to: number, audio: Float32Arra
 }
 
 /** Transcribe de `from` a `to` (segundos). La onda se pinta a medida que avanza. */
-async function transcribeRange(from: number, to: number, audio: Float32Array | null) {
+async function transcribeRange(from: number, to: number, audio: Float32Array | null, last = true) {
   setState('working');
   stoppedAt = null;
   resumeRow.hidden = true;
@@ -644,7 +651,7 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
   addCovered(job.start, stoppedAt ?? job.end);
   wave.setCoverage(covered);
   wave.setStopMark(stoppedAt);
-  if (stoppedAt == null) announceDone();
+  if (stoppedAt == null && last) announceDone();
   showDoneRow();
   void saveNow();
   wave.setDone(0, audioEl.currentTime);
@@ -835,9 +842,7 @@ $('other-part').addEventListener('click', async () => {
   selection = largestGap();
   rangeMode = selection ? 'part' : 'all';
   setState('ready');
-  wave.setSelection(selection);
   renderRange();
-  startBtn.disabled = false;
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 
@@ -1141,7 +1146,34 @@ function renderRange() {
     rangeMode === 'part'
       ? 'Arrastra los tiradores de la onda o escribe los minutos. «Marcar» pone el momento que está sonando.'
       : 'Toca la onda para escuchar.';
+  $('range-all').textContent = appendMode ? 'Todo lo que falta' : 'Todo el audio';
+  wave.setTranscribed(appendMode ? covered : null);
+  if (appendMode) {
+    // Lo ya transcrito (en color en la onda) se salta: solo cuenta lo que falta.
+    const missing = missingParts(selection).reduce((n, r) => n + (r.end - r.start), 0);
+    startBtn.disabled = missing < 1;
+    rangeHint.textContent =
+      missing < 1
+        ? 'Esa parte ya está transcrita (en color en la onda). Elige otra.'
+        : `Se van a transcribir ${formatTime(missing)} que faltan. Lo que está en color ya está transcrito y se salta.`;
+  }
   wave.setSelection(selection);
+}
+
+/** Lo que falta transcribir dentro de `sel` (o de todo el audio), sin lo ya transcrito. */
+function missingParts(sel: { start: number; end: number } | null): { start: number; end: number }[] {
+  const from = sel?.start ?? 0;
+  const to = sel?.end ?? duration;
+  const out: { start: number; end: number }[] = [];
+  let at = from;
+  for (const r of covered) {
+    if (r.to <= at) continue;
+    if (r.from >= to) break;
+    if (r.from - at > 1) out.push({ start: at, end: r.from });
+    at = Math.max(at, r.to);
+  }
+  if (to - at > 1) out.push({ start: at, end: to });
+  return out;
 }
 
 /** Aplica un nuevo inicio o fin del tramo. */
@@ -1161,9 +1193,12 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-range]')) {
       selection = null;
       renderRange();
     } else if (!selection) {
-      // Un tramo inicial al centro, con los tiradores a la vista para ajustarlo.
+      // Un tramo inicial al centro (o lo que más falta, si ya hay texto), con los
+      // tiradores a la vista para ajustarlo.
       rangeMode = 'part';
-      setRange(duration * 0.25, duration * 0.75);
+      const gap = appendMode ? largestGap() : null;
+      if (gap) setRange(gap.start, gap.end);
+      else setRange(duration * 0.25, duration * 0.75);
     }
   });
 }
@@ -1323,29 +1358,6 @@ function newParagraph(start: number, before: HTMLElement | null = null): HTMLEle
   return para;
 }
 
-/** Quita el texto que había entre `from` y `to`, para volver a transcribir ese tramo. */
-function removeTextBetween(from: number, to: number) {
-  for (let i = segViews.length - 1; i >= 0; i--) {
-    const { seg, el } = segViews[i];
-    if (seg.start >= from - 0.01 && seg.start < to) {
-      el.remove();
-      segViews.splice(i, 1);
-      segments = segments.filter((s) => s !== seg);
-    }
-  }
-  for (const p of transcriptEl.querySelectorAll<HTMLElement>('.para')) {
-    if (!p.querySelector('.seg')) p.remove();
-  }
-  covered = covered
-    .flatMap((r) => [
-      { from: r.from, to: Math.min(r.to, from) },
-      { from: Math.max(r.from, to), to: r.to },
-    ])
-    .filter((r) => r.to - r.from > 0.5);
-  currentPara = null;
-  setHasText(segments.length > 0);
-  updateReview();
-}
 
 /**
  * Párrafo gris al final con lo que el modelo está escribiendo en este momento, o

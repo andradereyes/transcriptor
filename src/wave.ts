@@ -151,6 +151,13 @@ export class Waveform {
     this.draw();
   }
 
+  /** Partes ya transcritas, que se pintan de color al elegir otro tramo del mismo audio. */
+  private transcribed: { from: number; to: number }[] | null = null;
+  setTranscribed(ranges: { from: number; to: number }[] | null) {
+    this.transcribed = ranges;
+    this.draw();
+  }
+
   setStopMark(seconds: number | null) {
     this.stopMark = seconds;
     this.draw();
@@ -365,6 +372,7 @@ export class Waveform {
       const mid0 = (t0 + t1) / 2;
       let fill = idle;
       if (mid0 >= this.done.from && mid0 < this.done.to) fill = doneColor;
+      if (this.mode === 'select' && this.transcribed?.some((r) => mid0 >= r.from && mid0 < r.to)) fill = doneColor;
       // Fuera de lo que se va a transcribir (el tramo elegido) o de lo que ya se transcribió,
       // la onda queda tenue. Es el mismo aspecto antes, durante y después de transcribir.
       const cov = this.mode === 'select' ? (sel ? [{ from: sel.start, to: sel.end }] : null) : this.coverage;

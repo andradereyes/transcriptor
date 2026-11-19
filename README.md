@@ -16,8 +16,11 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 - **Recuerda las correcciones.** Las que se marcan con «recordar» se aplican solas en lo que siga llegando y en los próximos audios. Quedan guardadas en el navegador y se pueden borrar en Ajustes.
 - **Funciona como reproductor:** play, ±10 s, velocidad, zoom en la onda (botones, pellizco o Ctrl + rueda; Shift + rueda o arrastrar para moverse) y resaltado de la frase que suena.
 - **Avisa al terminar** con un sonido corto, que se puede apagar.
+- **Otra parte del mismo audio:** al terminar se puede transcribir otro tramo; el texto nuevo queda en su lugar según el minuto.
+- **Historial:** las últimas 30 transcripciones quedan guardadas en el navegador, con sus correcciones (el audio no se guarda: para escuchar, se vuelve a abrir).
+- **Botón atrás:** cierra lo que esté abierto, pide confirmación antes de detener y vuelve al inicio, en vez de salir de la página.
 - **Exporta:** copia el texto o lo descarga en Word (`.docx`), texto (`.txt`) o subtítulos (`.srt`), con o sin minutos.
-- **Apariencia:** tema automático, claro u oscuro, ocho colores de acento y fondo de puntos, ondas, barras o liso.
+- **Apariencia:** tema automático, claro u oscuro, ocho colores de acento, fondo de puntos, figuras sueltas que flotan o liso, y texto normal o grande.
 
 ## Modelos
 
@@ -71,6 +74,7 @@ Archivos principales:
 - `src/wave.ts`: la forma de onda (progreso, reproductor, zoom y elección de tramo).
 - `src/bg.ts`: el fondo animado del panel.
 - `src/export.ts`: Word y subtítulos.
+- `src/history.ts`: el historial (IndexedDB).
 
 ## Créditos
 

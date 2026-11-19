@@ -291,6 +291,7 @@ body[data-state='ready'] .range-hint { display: block; }
   font: 600 14px var(--display); animation: rise-in .3s ease both;
 }
 body:not([data-state='done']) .resume-row { display: none; }
+.resume-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* Transcribiendo */
 .status { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -376,6 +377,7 @@ body[data-state='preparing'] .status-title::after {
   box-shadow: 0 1px 0 var(--line);
 }
 .sheet:empty { display: none; }
+:root[data-text='large'] .sheet { font-size: 20px; line-height: 1.8; }
 .para, .pending { display: grid; grid-template-columns: 52px 1fr; gap: 0 16px; margin: 0 0 1.1em; }
 .para:last-child, .pending:last-child { margin-bottom: 0; }
 .ts {
@@ -410,6 +412,24 @@ body[data-state='preparing'] .status-title::after {
 .skeleton i:nth-child(3) { width: 44%; animation-delay: .3s; }
 @keyframes pulse { 50% { opacity: .45; } }
 
+.model-tag:empty { display: none; }
+.recent { margin: 22px auto 0; max-width: 560px; animation: rise-in .35s ease both; }
+body:not([data-state='empty']) .recent { display: none; }
+.recent h2 { margin: 0 4px 8px; font: 650 13px var(--display); color: var(--muted); }
+.recent ul { list-style: none; margin: 0; padding: 4px; border-radius: 14px; background: var(--sheet); box-shadow: 0 1px 0 var(--line); }
+.recent li { display: flex; align-items: center; gap: 4px; }
+.recent li + li { border-top: 1px solid var(--line); }
+.recent-open { flex: 1; min-width: 0; display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 10px; }
+.recent-open:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.recent-name { font: 600 14.5px var(--display); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-meta { font-size: 12.5px; color: var(--muted); }
+.recent-del { width: 32px; height: 32px; border-radius: 8px; color: var(--muted); flex: none; margin-right: 4px; }
+.recent-del:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.recent-more { margin: 8px 4px 0; font: 600 13px var(--display); color: var(--muted); }
+.recent-more:hover { color: var(--ink); }
+body.no-audio .wave-box, body.no-audio .transport, body.no-audio .zoom, body.no-audio .clock { display: none !important; }
+#relink { cursor: pointer; }
+
 .stats { font-size: 13px; color: var(--muted); margin: 10px 6px 0; font-variant-numeric: tabular-nums; }
 
 /* ---------- Recuadro para corregir ---------- */
@@ -443,6 +463,7 @@ body[data-state='preparing'] .status-title::after {
   .models { min-width: 100%; }
   .go { width: 100%; justify-content: center; }
   .sheet { padding: 20px 18px; font-size: 16.5px; }
+  :root[data-text='large'] .sheet { font-size: 18.5px; }
   .para, .pending { grid-template-columns: 1fr; }
   .ts { padding: 0 0 2px; }
   .only-listen { gap: 8px 6px; }
@@ -479,6 +500,7 @@ body[data-state='preparing'] .status-title::after {
   .sens button { flex: 1; padding: 7px 0; }
   .spacer { display: none; }
   .resume-row { flex-direction: column; align-items: stretch; text-align: center; }
+  .resume-actions { justify-content: center; }
   /* Tramo: el selector ocupa el ancho; Desde y Hasta en dos filas alineadas. */
   .range-row { flex-wrap: nowrap; }
   .range-mode { flex: 1; }
@@ -596,9 +618,28 @@ body[data-state='preparing'] .status-title::after { animation: none; }
   :root:not([data-theme='light']) .backdrop { background: color-mix(in srgb, var(--accent) calc(var(--k) * .7), transparent); }
 }
 :root[data-pattern='dots'] .backdrop, :root:not([data-pattern]) .backdrop { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='11' cy='11' r='1.4'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='11' cy='11' r='1.4'/%3E%3C/svg%3E"); }
-:root[data-pattern='waves'] .backdrop { --k: 24%; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='40'%3E%3Cpath d='M0 20 Q16 12 32 20 T64 20' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='40'%3E%3Cpath d='M0 20 Q16 12 32 20 T64 20' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E"); }
-:root[data-pattern='bars'] .backdrop { --k: 24%; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='96'%3E%3Cg fill='black'%3E%3Crect x='20' y='26' width='2.2' height='6' rx='1.1'/%3E%3Crect x='25' y='22' width='2.2' height='14' rx='1.1'/%3E%3Crect x='30' y='24' width='2.2' height='10' rx='1.1'/%3E%3Crect x='35' y='20' width='2.2' height='18' rx='1.1'/%3E%3Crect x='40' y='25' width='2.2' height='8' rx='1.1'/%3E%3Crect x='84' y='74' width='2.2' height='8' rx='1.1'/%3E%3Crect x='89' y='70' width='2.2' height='16' rx='1.1'/%3E%3Crect x='94' y='73' width='2.2' height='10' rx='1.1'/%3E%3Crect x='99' y='75' width='2.2' height='6' rx='1.1'/%3E%3C/g%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='96'%3E%3Cg fill='black'%3E%3Crect x='20' y='26' width='2.2' height='6' rx='1.1'/%3E%3Crect x='25' y='22' width='2.2' height='14' rx='1.1'/%3E%3Crect x='30' y='24' width='2.2' height='10' rx='1.1'/%3E%3Crect x='35' y='20' width='2.2' height='18' rx='1.1'/%3E%3Crect x='40' y='25' width='2.2' height='8' rx='1.1'/%3E%3Crect x='84' y='74' width='2.2' height='8' rx='1.1'/%3E%3Crect x='89' y='70' width='2.2' height='16' rx='1.1'/%3E%3Crect x='94' y='73' width='2.2' height='10' rx='1.1'/%3E%3Crect x='99' y='75' width='2.2' height='6' rx='1.1'/%3E%3C/g%3E%3C/svg%3E"); }
-:root[data-pattern='none'] .backdrop { display: none; }
+:root[data-pattern='none'] .backdrop, :root[data-pattern='shapes'] .backdrop { display: none; }
+
+/* «Formas»: unas pocas figuras sueltas (ondas, barras de sonido, círculos) repartidas
+   sin cuadrícula, que flotan muy lento. Solo se mueven en la pantalla de inicio, y con
+   transformaciones, que las mueve la tarjeta gráfica sin gastar procesador. */
+.shapes { position: fixed; inset: 0; z-index: -1; pointer-events: none; display: none; overflow: hidden;
+  color: color-mix(in srgb, var(--accent) 45%, transparent); }
+:root[data-theme='dark'] .shapes { color: color-mix(in srgb, var(--accent) 32%, transparent); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .shapes { color: color-mix(in srgb, var(--accent) 32%, transparent); }
+}
+:root[data-pattern='shapes'] .shapes { display: block; }
+.shapes svg { position: absolute; overflow: visible;
+  animation: drift var(--dur) ease-in-out var(--delay) infinite alternate; }
+body:not([data-state='empty']) .shapes svg { animation-play-state: paused; }
+body.has-text .shapes { opacity: .45; }
+@keyframes drift {
+  from { transform: translate(0, 0) rotate(var(--r0)); }
+  to { transform: translate(var(--dx), var(--dy)) rotate(var(--r1)); }
+}
+@media (prefers-reduced-motion: reduce) { .shapes svg { animation: none; } }
+@media (max-width: 640px) { .shapes svg { scale: .65; } }
 body.has-text .backdrop { opacity: .45; }
 
 /* «¿Cómo funciona?» va en la esquina de la página, no alineado con el panel. */

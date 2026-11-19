@@ -11,6 +11,7 @@
   </head>
   <body data-state="empty">
     <div class="backdrop" aria-hidden="true"></div>
+    <div class="shapes" id="shapes" aria-hidden="true"></div>
 
     <header class="topbar">
       <button class="how-btn" id="how-btn">¿Cómo funciona?</button>
@@ -78,9 +79,13 @@
             <p class="set-label">Fondo</p>
             <div class="seg-control" id="pattern-opts" role="radiogroup" aria-label="Fondo">
               <button data-pattern="dots">Puntos</button>
-              <button data-pattern="waves">Ondas</button>
-              <button data-pattern="bars">Barras</button>
+              <button data-pattern="shapes">Formas</button>
               <button data-pattern="none">Liso</button>
+            </div>
+            <p class="set-label">Tamaño del texto</p>
+            <div class="seg-control" id="text-opts" role="radiogroup" aria-label="Tamaño del texto">
+              <button data-text="normal">Normal</button>
+              <button data-text="large">Grande</button>
             </div>
             <button class="set-row" id="vocab-open">
               <span>Correcciones guardadas</span>
@@ -173,7 +178,12 @@
         <!-- Después de detener: desde dónde se puede seguir -->
         <div class="resume-row" id="resume-row" hidden>
           <span id="resume-text"></span>
-          <button class="chip-btn accent" id="continue"></button>
+          <span class="resume-actions">
+            <button class="chip-btn" id="new-audio">Nuevo audio</button>
+            <button class="chip-btn" id="other-part">Transcribir otra parte</button>
+            <label class="chip-btn" id="relink">Abrir el audio<input type="file" id="relink-file" hidden /></label>
+            <button class="chip-btn accent" id="continue"></button>
+          </span>
         </div>
 
         <!-- Reproductor y revisión: mientras transcribe y al terminar -->
@@ -222,7 +232,7 @@
             <label class="dl-times"><input type="checkbox" id="dl-times" checked /> Con minutos</label>
           </div>
           </span>
-          <button class="tool only-done-inline" id="new" title="Transcribir otro audio">
+          <button class="tool only-done-inline" id="new" title="Transcribir otro audio" hidden>
             <svg viewBox="0 0 24 24"><path d="M12 4a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5a1 1 0 0 1 1-1Z"/></svg>
             <span>Otro</span>
           </button>
@@ -235,6 +245,13 @@
         <p id="error-text"></p>
         <small class="error-detail" id="error-detail"></small>
       </div>
+
+      <!-- Transcripciones anteriores, guardadas en este navegador -->
+      <section class="recent" id="recent" hidden>
+        <h2>Recientes</h2>
+        <ul id="recent-list"></ul>
+        <button class="recent-more" id="recent-more" hidden></button>
+      </section>
 
       <article class="sheet" id="transcript"></article>
       <p class="stats" id="stats"></p>

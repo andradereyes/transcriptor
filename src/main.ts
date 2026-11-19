@@ -3,6 +3,7 @@ import '@fontsource-variable/figtree';
 import './style.css';
 import { decodeAudio, readFile, toWav } from './audio';
 import { toDocx, toSrt } from './export';
+import { deleteSaved, listSaved, putSaved, type Saved, type SavedSegment } from './history';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
 import { StageBackground } from './bg';
 import { Waveform, computePeaks } from './wave';
@@ -230,7 +231,10 @@ async function deleteModel(id: string) {
 /** Abre el archivo: lo lee, lo decodifica y dibuja su forma de onda. */
 async function setFile(f: File | undefined) {
   if (!f || running) return;
+  ensureBackState();
   file = f;
+  appendMode = false;
+  document.body.classList.remove('no-audio');
   audioData = null;
   errorBox.hidden = true;
   fileNameEl.textContent = f.name;
@@ -268,6 +272,25 @@ async function setFile(f: File | undefined) {
 
 function clearFile() {
   file = null;
+  currentId = null;
+  document.body.classList.remove('no-audio');
+  void renderRecent();
+
+/* Tamaño del texto de la transcripción. */
+function applyTextSize() {
+  const size = localStorage.getItem('texto') === 'large' ? 'large' : 'normal';
+  document.documentElement.dataset.text = size;
+  for (const b of document.querySelectorAll<HTMLElement>('#text-opts [data-text]')) {
+    b.classList.toggle('on', b.dataset.text === size);
+  }
+}
+for (const b of document.querySelectorAll<HTMLElement>('#text-opts [data-text]')) {
+  b.addEventListener('click', () => {
+    localStorage.setItem('texto', b.dataset.text!);
+    applyTextSize();
+  });
+}
+applyTextSize();
   audioData = null;
   fileInput.value = '';
   fileNameEl.textContent = '';
@@ -328,6 +351,32 @@ let selection: { start: number; end: number } | null = null;
 let job = { start: 0, end: 0 };
 let stoppedAt: number | null = null;
 let modelName = '';
+/** Al elegir «Transcribir otra parte»: el próximo tramo se suma al texto que ya hay. */
+let appendMode = false;
+/** Partes del audio ya transcritas, para mostrarlas en la onda y saber qué falta. */
+let covered: { from: number; to: number }[] = [];
+
+function addCovered(from: number, to: number) {
+  if (to - from < 0.5) return;
+  const all = [...covered, { from, to }].sort((a, b) => a.from - b.from);
+  covered = [];
+  for (const r of all) {
+    const last = covered.at(-1);
+    if (last && r.from <= last.to + 0.5) last.to = Math.max(last.to, r.to);
+    else covered.push({ ...r });
+  }
+}
+
+/** El tramo más largo que falta transcribir, o null si está todo. */
+function largestGap(): { start: number; end: number } | null {
+  let best: { start: number; end: number } | null = null;
+  let at = 0;
+  for (const r of [...covered, { from: duration, to: duration }]) {
+    if (r.from - at > 1 && (!best || r.from - at > best.end - best.start)) best = { start: at, end: r.from };
+    at = Math.max(at, r.to);
+  }
+  return best;
+}
 
 async function run() {
   if (!file || !audioData || running) return;
@@ -338,8 +387,17 @@ async function run() {
 
   errorBox.hidden = true;
   closeEditor();
-  resetText();
   job = selection ?? { start: 0, end: duration };
+  // Con «Transcribir otra parte» se conserva el texto: solo se quita lo que ya había en
+  // el tramo elegido, que se vuelve a transcribir.
+  if (appendMode) removeTextBetween(job.start, job.end);
+  else {
+    resetText();
+    currentId = crypto.randomUUID();
+  }
+  currentName = file.name;
+  currentSize = file.size;
+  appendMode = false;
   wave.setSelection(null);
   audioEl.src = wavUrl;
 
@@ -532,8 +590,9 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
   render();
   setPending(from, '');
   wave.setPulse(true);
-  wave.setCoverage(job.start, to);
+  wave.setCoverage([...covered, { from: job.start, to }]);
   wave.setStopMark(null);
+  currentPara = null;
   send({ type: 'transcribe', audio, batch, start: from, end: to }, audio ? [audio.buffer] : []);
   const done = await until('done', (msg) => {
     if (msg.type === 'progress') {
@@ -574,14 +633,12 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
   setState('done');
   stoppedAt = done.stoppedAt;
   document.body.classList.remove('is-paused');
-  wave.setCoverage(job.start, stoppedAt ?? job.end);
+  addCovered(job.start, stoppedAt ?? job.end);
+  wave.setCoverage(covered);
   wave.setStopMark(stoppedAt);
   if (stoppedAt == null) announceDone();
-  if (stoppedAt != null) {
-    resumeRow.hidden = false;
-    $('resume-text').textContent = `Transcrito hasta ${formatTime(stoppedAt)}.`;
-    continueBtn.textContent = `Seguir desde ${formatTime(stoppedAt)}`;
-  }
+  showDoneRow();
+  void saveNow();
   wave.setDone(0, audioEl.currentTime);
   clockEl.textContent = `${formatTime(audioEl.currentTime)} / ${formatTime(duration)}`;
   const words = segments.reduce((n, s) => n + s.words.length, 0);
@@ -721,9 +778,253 @@ window.addEventListener('beforeunload', (e) => {
   if (running) e.preventDefault();
 });
 
-/* Empezar otra transcripción. */
+/** Al terminar o detener: qué se transcribió y qué se puede hacer ahora. */
+function showDoneRow() {
+  resumeRow.hidden = false;
+  const noAudio = !file;
+  document.body.classList.toggle('no-audio', noAudio);
+  $('relink').hidden = !noAudio;
+  if (noAudio) {
+    $('resume-text').textContent = 'Para escucharla o seguir transcribiendo, abre el audio.';
+    continueBtn.hidden = true;
+    $('other-part').hidden = true;
+    return;
+  }
+  const gap = largestGap();
+  const missing = duration - covered.reduce((n, r) => n + (r.to - r.from), 0);
+  $('resume-text').textContent =
+    stoppedAt != null
+      ? `Transcrito hasta ${formatTime(stoppedAt)}.`
+      : gap && missing > 1
+        ? `Listo. Faltan ${formatTime(missing)} del audio por transcribir.`
+        : 'Listo.';
+  continueBtn.hidden = stoppedAt == null;
+  continueBtn.textContent = stoppedAt != null ? `Seguir desde ${formatTime(stoppedAt)}` : '';
+  $('other-part').hidden = !gap;
+}
+
+/* Transcribir otra parte del mismo audio: se vuelve a abrir y se elige el tramo. */
+$('other-part').addEventListener('click', async () => {
+  if (running || !file) return;
+  const f = file;
+  audioEl.pause();
+  closeEditor();
+  resumeRow.hidden = true;
+  setState('opening');
+  setStage('Abriendo el audio', 'Leyendo el archivo', null);
+  try {
+    audioData = await decodeAudio(await readFile(f, () => {}));
+  } catch (err) {
+    showError(err, f);
+    setState('done');
+    showDoneRow();
+    return;
+  }
+  if (file !== f) return;
+  appendMode = true;
+  stoppedAt = null;
+  wave.setStopMark(null);
+  selection = largestGap();
+  rangeMode = selection ? 'part' : 'all';
+  setState('ready');
+  wave.setSelection(selection);
+  renderRange();
+  startBtn.disabled = false;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+
+$('new-audio').addEventListener('click', () => newBtn.click());
+
+/* ---------- Historial ---------- */
+
+/** La transcripción en pantalla, en el historial. */
+let currentId: string | null = null;
+let currentName = '';
+let currentSize = 0;
+let saveTimer = 0;
+/** Mientras se abre una del historial no se aplican las correcciones guardadas. */
+let restoring = false;
+
+/** El texto tal como se ve, con las correcciones, en orden de tiempo. */
+function serialize(): SavedSegment[] {
+  return [...segViews]
+    .filter((v) => v.el.isConnected)
+    .sort((a, b) => a.seg.start - b.seg.start)
+    .map(({ seg, el }) => ({
+      start: seg.start,
+      end: seg.end,
+      warning: seg.warning,
+      words: [...el.querySelectorAll<HTMLElement>('.w')].map((w) => ({
+        text: ' ' + (w.textContent ?? ''),
+        p: Number(w.dataset.p),
+        edited: w.classList.contains('edited') || undefined,
+        checked: w.dataset.checked ? true : undefined,
+      })),
+    }))
+    .filter((s) => s.words.length > 0);
+}
+
+function saveSoon() {
+  if (!currentId || restoring) return;
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => void saveNow(), 1500);
+}
+
+async function saveNow() {
+  clearTimeout(saveTimer);
+  if (!currentId || restoring || !segments.length) return;
+  const segs = serialize();
+  // Mientras transcribe, lo hecho hasta ahora del tramo en curso también cuenta.
+  const done = [...covered];
+  if (running && doneUpTo > job.start) done.push({ from: job.start, to: doneUpTo });
+  try {
+    await putSaved({
+      id: currentId,
+      name: currentName,
+      size: currentSize,
+      duration,
+      date: Date.now(),
+      words: segs.reduce((n, s) => n + s.words.length, 0),
+      covered: mergeRanges(done),
+      segments: segs,
+    });
+  } catch (err) {
+    console.warn('No se pudo guardar en el historial', err);
+  }
+}
+
+function mergeRanges(list: { from: number; to: number }[]) {
+  const out: { from: number; to: number }[] = [];
+  for (const r of [...list].sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1);
+    if (last && r.from <= last.to + 0.5) last.to = Math.max(last.to, r.to);
+    else out.push({ ...r });
+  }
+  return out;
+}
+
+// En iPad y celulares la pestaña se puede cerrar sin aviso: se guarda al salir de ella.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) void saveNow();
+});
+
+const recentBox = $<HTMLElement>('recent');
+const recentList = $<HTMLElement>('recent-list');
+const recentMore = $<HTMLButtonElement>('recent-more');
+let recentAll = false;
+
+async function renderRecent() {
+  const items = await listSaved();
+  recentBox.hidden = items.length === 0;
+  recentList.innerHTML = '';
+  const shown = recentAll ? items : items.slice(0, 4);
+  for (const item of shown) {
+    const li = document.createElement('li');
+    const open = document.createElement('button');
+    open.className = 'recent-open';
+    const name = document.createElement('span');
+    name.className = 'recent-name';
+    name.textContent = item.name;
+    const meta = document.createElement('span');
+    meta.className = 'recent-meta';
+    const date = new Date(item.date).toLocaleDateString('es', { day: 'numeric', month: 'short' });
+    meta.textContent = `${date} · ${formatTime(item.duration)} · ${item.words.toLocaleString('es')} palabras`;
+    open.append(name, meta);
+    open.addEventListener('click', () => openSaved(item));
+    const del = document.createElement('button');
+    del.className = 'recent-del';
+    del.title = 'Borrar del historial';
+    del.setAttribute('aria-label', `Borrar ${item.name} del historial`);
+    del.textContent = '✕';
+    del.addEventListener('click', async () => {
+      if (!confirm(`¿Borrar «${item.name}» del historial?`)) return;
+      await deleteSaved(item.id);
+      void renderRecent();
+    });
+    li.append(open, del);
+    recentList.append(li);
+  }
+  recentMore.hidden = items.length <= 4;
+  recentMore.textContent = recentAll ? 'Ver menos' : `Ver todas (${items.length})`;
+}
+recentMore.addEventListener('click', () => {
+  recentAll = !recentAll;
+  void renderRecent();
+});
+
+/** Abre una transcripción del historial, sin audio (se puede volver a abrir para escucharla). */
+function openSaved(item: Saved) {
+  if (running) return;
+  ensureBackState();
+  audioEl.pause();
+  closeEditor();
+  resetText();
+  file = null;
+  audioData = null;
+  fileInput.value = '';
+  if (wavUrl) URL.revokeObjectURL(wavUrl);
+  wavUrl = '';
+  audioEl.removeAttribute('src');
+  currentId = item.id;
+  currentName = item.name;
+  currentSize = item.size;
+  duration = item.duration;
+  job = { start: 0, end: duration };
+  stoppedAt = null;
+  fileNameEl.textContent = item.name;
+  clockEl.textContent = '';
+  $('model-tag').textContent = '';
+  wave.set(null, duration);
+  restoring = true;
+  appendSegments(item.segments.map((s) => ({ ...s, words: s.words.map((w) => ({ text: w.text, p: w.p })) })));
+  const flags = item.segments.flatMap((s) => s.words);
+  transcriptEl.querySelectorAll<HTMLElement>('.w').forEach((w, i) => {
+    const f = flags[i];
+    if (!f) return;
+    if (f.checked) w.dataset.checked = '1';
+    if (f.edited) w.classList.add('edited');
+    markWord(w);
+  });
+  restoring = false;
+  covered = item.covered;
+  setState('done');
+  showDoneRow();
+  statsEl.textContent = `${item.words.toLocaleString('es')} palabras · guardada el ${new Date(item.date).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+  updateReview();
+  window.scrollTo({ top: 0 });
+}
+
+/** Vuelve a abrir el audio de una transcripción del historial, sin tocar el texto. */
+$<HTMLInputElement>('relink-file').addEventListener('change', async (e) => {
+  const input = e.currentTarget as HTMLInputElement;
+  const f = input.files?.[0];
+  input.value = '';
+  if (!f || running) return;
+  setState('opening');
+  setStage('Abriendo el audio', 'Leyendo el archivo', null);
+  try {
+    const audio = await decodeAudio(await readFile(f, () => {}));
+    file = f;
+    duration = audio.length / 16000;
+    wavUrl = URL.createObjectURL(toWav(audio));
+    audioEl.src = wavUrl;
+    wave.set(computePeaks(audio), duration);
+    fileNameEl.textContent = f.name;
+    clockEl.textContent = `0:00 / ${formatTime(duration)}`;
+  } catch (err) {
+    showError(err, f);
+  }
+  setState('done');
+  wave.setCoverage(covered);
+  updateReview();
+  showDoneRow();
+});
+
+/* Empezar otra transcripción. Lo anterior queda en el historial. */
 newBtn.addEventListener('click', () => {
-  if (!exported && !confirm('¿Empezar otra? Esta transcripción se va a borrar.')) return;
+  // Si se volvió al inicio con el botón de la página, se quita la entrada que se agregó
+  // para «atrás», así el siguiente «atrás» sale de la página como se espera.
+  if (history.state?.app) history.back();
   audioEl.pause();
   closeEditor();
   resetText();
@@ -916,6 +1217,7 @@ let paraStart = 0;
 let wordId = 0;
 
 function resetText() {
+  covered = [];
   segments = [];
   segViews.length = 0;
   currentPara = null;
@@ -933,16 +1235,35 @@ function setHasText(on: boolean) {
   transition(() => document.body.classList.toggle('has-text', on));
 }
 
+/** El primer párrafo que empieza después de `start` (para insertar en orden de tiempo). */
+function paraAfter(start: number): HTMLElement | null {
+  for (const p of transcriptEl.querySelectorAll<HTMLElement>('.para')) {
+    if (Number(p.querySelector<HTMLElement>('.ts')!.dataset.start) > start) return p;
+  }
+  return null;
+}
+
+/** Último tramo agregado al párrafo actual, para decidir si el siguiente sigue ahí. */
+let lastInPara: Segment | null = null;
+
 function appendSegments(newSegments: Segment[]) {
   for (const seg of newSegments) {
-    const prev = segments.at(-1);
-    segments.push(seg);
-    // Párrafo nuevo si hay una pausa larga o el párrafo ya es largo.
+    // Los tramos se guardan en orden de tiempo: al transcribir otra parte del audio
+    // pueden quedar antes del texto que ya había.
+    let idx = segments.length;
+    while (idx > 0 && segments[idx - 1].start > seg.start) idx--;
+    segments.splice(idx, 0, seg);
+    const next = paraAfter(seg.start);
+    // Párrafo nuevo si hay una pausa larga, si el párrafo ya es largo o si el párrafo
+    // actual no es el que queda justo antes de este tramo.
+    const prev = currentPara ? lastInPara : null;
     const gap = prev ? seg.start - prev.end : Infinity;
-    if (!currentPara || gap > 1.5 || seg.start - paraStart > 50 || seg.warning) {
-      currentPara = newParagraph(seg.start);
+    const adjacent = currentPara && (next ? currentPara.nextElementSibling === next : !paraAfter(paraStart));
+    if (!currentPara || !adjacent || gap > 1.5 || seg.start - paraStart > 50 || seg.warning) {
+      currentPara = newParagraph(seg.start, next);
       paraStart = seg.start;
     }
+    lastInPara = seg;
     const text = currentPara.querySelector('p')!;
     if (seg.warning && !currentPara.querySelector('.warning')) {
       const w = document.createElement('div');
@@ -976,7 +1297,7 @@ function appendSegments(newSegments: Segment[]) {
   updateReview();
 }
 
-function newParagraph(start: number): HTMLElement {
+function newParagraph(start: number, before: HTMLElement | null = null): HTMLElement {
   const para = document.createElement('div');
   para.className = 'para';
   const ts = document.createElement('button');
@@ -988,9 +1309,34 @@ function newParagraph(start: number): HTMLElement {
   body.className = 'para-text';
   body.append(document.createElement('p'));
   para.append(ts, body);
-  if (pendingEl) pendingEl.before(para);
+  if (before) before.before(para);
+  else if (pendingEl?.isConnected && !pendingAnchor) pendingEl.before(para);
   else transcriptEl.append(para);
   return para;
+}
+
+/** Quita el texto que había entre `from` y `to`, para volver a transcribir ese tramo. */
+function removeTextBetween(from: number, to: number) {
+  for (let i = segViews.length - 1; i >= 0; i--) {
+    const { seg, el } = segViews[i];
+    if (seg.start >= from - 0.01 && seg.start < to) {
+      el.remove();
+      segViews.splice(i, 1);
+      segments = segments.filter((s) => s !== seg);
+    }
+  }
+  for (const p of transcriptEl.querySelectorAll<HTMLElement>('.para')) {
+    if (!p.querySelector('.seg')) p.remove();
+  }
+  covered = covered
+    .flatMap((r) => [
+      { from: r.from, to: Math.min(r.to, from) },
+      { from: Math.max(r.from, to), to: r.to },
+    ])
+    .filter((r) => r.to - r.from > 0.5);
+  currentPara = null;
+  setHasText(segments.length > 0);
+  updateReview();
 }
 
 /**
@@ -998,6 +1344,7 @@ function newParagraph(start: number): HTMLElement {
  * líneas de carga mientras procesa. Con `start` en null se quita.
  */
 let pendingEl: HTMLElement | null = null;
+let pendingAnchor: HTMLElement | null = null;
 function setPending(start: number | null, text: string) {
   if (start == null) {
     pendingEl?.remove();
@@ -1018,7 +1365,11 @@ function setPending(start: number | null, text: string) {
     p.className = 'skeleton';
     p.innerHTML = '<i></i><i></i><i></i>';
   }
-  transcriptEl.append(pendingEl); // siempre al final
+  // Al final del texto, o antes del texto que ya había más adelante en el audio.
+  const after = paraAfter(start);
+  pendingAnchor = after;
+  if (after) after.before(pendingEl);
+  else transcriptEl.append(pendingEl);
   setHasText(true);
 }
 
@@ -1080,6 +1431,7 @@ function doubts() {
 }
 
 function updateReview() {
+  saveSoon();
   const list = doubts();
   const n = list.length;
   reviewCount.innerHTML = n === 0 ? (running ? '' : 'Nada que revisar') : `<b>${n}</b> por revisar`;
@@ -1303,7 +1655,7 @@ function removeWord(w: HTMLElement) {
 
 /** Aplica las correcciones guardadas a las palabras que acaban de llegar. */
 function applyRules(fresh: HTMLElement[]) {
-  if (!rules.length || !fresh.length) return;
+  if (restoring || !rules.length || !fresh.length) return;
   const all = words();
   for (const rule of rules) {
     for (const match of findSame(rule.from, all, null)) {
@@ -1435,7 +1787,8 @@ for (const b of dlMenu.querySelectorAll<HTMLElement>('[data-format]')) {
     let blob: Blob;
     if (format === 'docx') blob = toDocx(name, paragraphs(), dlTimes.checked);
     else if (format === 'srt') {
-      const cues = segViews
+      const cues = [...segViews]
+        .sort((a, b) => a.seg.start - b.seg.start)
         .filter((v) => v.el.isConnected)
         .map((v) => ({ start: v.seg.start, end: v.seg.end, text: (v.el.textContent ?? '').trim() }));
       blob = new Blob([toSrt(cues)], { type: 'application/x-subrip;charset=utf-8' });
@@ -1501,11 +1854,64 @@ function showToast(text: string) {
 const baseTitle = document.title;
 function announceDone() {
   chime();
-  showToast('La transcripción terminó');
   // Si la pestaña no está a la vista, el título también avisa hasta volver.
   if (document.hidden) {
     document.title = '✓ Lista · ' + baseTitle;
     document.addEventListener('visibilitychange', () => (document.title = baseTitle), { once: true });
+  }
+}
+
+/* ---------- Fondo «Formas» ---------- */
+
+const SHAPES = [
+  // Mini forma de onda
+  '<g fill="currentColor"><rect x="0" y="9" width="4" height="10" rx="2"/><rect x="8" y="3" width="4" height="22" rx="2"/><rect x="16" y="7" width="4" height="14" rx="2"/><rect x="24" y="0" width="4" height="28" rx="2"/><rect x="32" y="8" width="4" height="12" rx="2"/></g>',
+  // Onda
+  '<path d="M2 14 Q 11 2 20 14 T 38 14 T 56 14" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>',
+  // Anillo
+  '<circle cx="14" cy="14" r="11" fill="none" stroke="currentColor" stroke-width="3.5"/>',
+  // Punto
+  '<circle cx="7" cy="7" r="7" fill="currentColor"/>',
+];
+const SHAPE_SIZE = [
+  [36, 28],
+  [58, 28],
+  [28, 28],
+  [14, 14],
+];
+
+/** Reparte unas pocas figuras al azar (sin cuadrícula). Se dibujan una vez. */
+let shapesDrawn = false;
+function drawShapes() {
+  if (shapesDrawn) return;
+  shapesDrawn = true;
+  const box = $('shapes');
+  const cols = 5;
+  const rows = 4;
+  let k = Math.floor(Math.random() * SHAPES.length);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (Math.random() < 0.3) continue; // algunos huecos, para que no se vea ordenado
+      const i = k++ % SHAPES.length;
+      const [w, h] = SHAPE_SIZE[i];
+      const scale = 0.8 + Math.random() * 0.7;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      svg.style.width = `${Math.round(w * scale)}px`;
+      svg.style.height = `${Math.round(h * scale)}px`;
+      svg.innerHTML = SHAPES[i];
+      const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+      svg.style.left = `${((c + rnd(0.1, 0.8)) / cols) * 100}%`;
+      svg.style.top = `${((r + rnd(0.1, 0.8)) / rows) * 100}%`;
+      svg.style.setProperty('--dur', `${rnd(14, 26).toFixed(1)}s`);
+      svg.style.setProperty('--delay', `-${rnd(0, 20).toFixed(1)}s`);
+      svg.style.setProperty('--dx', `${rnd(-18, 18).toFixed(0)}px`);
+      svg.style.setProperty('--dy', `${rnd(-22, 22).toFixed(0)}px`);
+      const r0 = rnd(-25, 25);
+      svg.style.setProperty('--r0', `${r0.toFixed(0)}deg`);
+      svg.style.setProperty('--r1', `${(r0 + rnd(-12, 12)).toFixed(0)}deg`);
+      box.append(svg);
+    }
   }
 }
 
@@ -1544,7 +1950,8 @@ function applyAppearance() {
   const accent = localStorage.getItem('acento') || ACCENTS[0].hex;
   document.documentElement.dataset.theme = theme;
   const stored = localStorage.getItem('fondo');
-  const pattern = stored && ['dots', 'waves', 'bars', 'none'].includes(stored) ? stored : 'dots';
+  const pattern = stored && ['dots', 'shapes', 'none'].includes(stored) ? stored : 'dots';
+  if (pattern === 'shapes') drawShapes();
   document.documentElement.dataset.pattern = pattern;
   for (const b of document.querySelectorAll<HTMLElement>('#pattern-opts [data-pattern]')) {
     b.classList.toggle('on', b.dataset.pattern === pattern);
@@ -1605,7 +2012,10 @@ renderVocab();
 
 function toggleSettings(open = settingsBox.hidden) {
   settingsBox.hidden = !open;
-  if (open) showVocab(false);
+  if (open) {
+    showVocab(false);
+    ensureBackState();
+  }
   settingsBtn.setAttribute('aria-expanded', String(open));
 }
 settingsBtn.addEventListener('click', () => toggleSettings());
@@ -1629,7 +2039,46 @@ function setFavicon(fill: string, ink: string) {
 
 /* ¿Cómo funciona? */
 const howDialog = $<HTMLDialogElement>('how');
-$('how-btn').addEventListener('click', () => howDialog.showModal());
+$('how-btn').addEventListener('click', () => {
+  ensureBackState();
+  howDialog.showModal();
+});
+
+/* ---------- Botón atrás (Android y navegador) ----------
+ * Sin esto, «atrás» saca de la página. Ahora primero cierra lo que esté abierto, pide
+ * confirmación para detener una transcripción y vuelve al inicio; recién desde el inicio
+ * sale de la página. Se agrega una entrada al historial del navegador al abrir algo. */
+
+function ensureBackState() {
+  if (!history.state?.app) history.pushState({ app: 1 }, '');
+}
+
+/** Cierra menús, diálogos o el editor abiertos. Devuelve true si cerró algo. */
+function closeOverlay(): boolean {
+  if (howDialog.open) howDialog.close();
+  else if (!settingsBox.hidden) toggleSettings(false);
+  else if (!pop.hidden) closeEditor();
+  else if (!dlMenu.hidden) toggleDownload(false);
+  else return false;
+  return true;
+}
+
+window.addEventListener('popstate', () => {
+  if (closeOverlay()) {
+    if (state() !== 'empty') ensureBackState();
+    return;
+  }
+  if (state() === 'working') {
+    ensureBackState();
+    if (!stopping && confirm('¿Detener la transcripción? Lo transcrito queda guardado.')) stopBtn.click();
+    return;
+  }
+  if (running) {
+    ensureBackState(); // preparando el modelo: no se puede cortar a medias
+    return;
+  }
+  if (state() !== 'empty') newBtn.click(); // al inicio; lo transcrito queda en el historial
+});
 howDialog.addEventListener('click', (e) => {
   if (e.target === howDialog) howDialog.close(); // clic fuera del recuadro
 });
@@ -1669,3 +2118,4 @@ $('version').textContent = `Versión ${__BUILD__}`;
 applyAppearance();
 setState('empty');
 void detectDevice().then(renderModels);
+void renderRecent();

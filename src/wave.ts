@@ -141,13 +141,13 @@ export class Waveform {
     } else this.draw();
   }
 
-  /** Parte del audio que se transcribe (o ya quedó transcrita). Fuera de ella, la onda se ve tenue. */
-  private coverage: { from: number; to: number } | null = null;
+  /** Partes del audio que se transcriben o ya quedaron transcritas. Fuera de ellas, la onda se ve tenue. */
+  private coverage: { from: number; to: number }[] | null = null;
   /** Punto donde se detuvo la transcripción, desde donde se puede seguir. */
   private stopMark: number | null = null;
 
-  setCoverage(from: number, to: number) {
-    this.coverage = { from, to };
+  setCoverage(ranges: { from: number; to: number }[] | null) {
+    this.coverage = ranges;
     this.draw();
   }
 
@@ -367,8 +367,8 @@ export class Waveform {
       if (mid0 >= this.done.from && mid0 < this.done.to) fill = doneColor;
       // Fuera de lo que se va a transcribir (el tramo elegido) o de lo que ya se transcribió,
       // la onda queda tenue. Es el mismo aspecto antes, durante y después de transcribir.
-      const cov = this.mode === 'select' ? (sel ? { from: sel.start, to: sel.end } : null) : this.coverage;
-      const outside = this.mode !== 'none' && cov && (mid0 < cov.from || mid0 > cov.to);
+      const cov = this.mode === 'select' ? (sel ? [{ from: sel.start, to: sel.end }] : null) : this.coverage;
+      const outside = this.mode !== 'none' && cov && !cov.some((c) => mid0 >= c.from && mid0 <= c.to);
       ctx.globalAlpha = outside ? 0.3 : 1;
       ctx.fillStyle = fill;
       ctx.fillRect(x, mid - bh, bar, bh * 2);

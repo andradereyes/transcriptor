@@ -10,7 +10,7 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 
 - **Transcribe en español**, sin detección automática de idioma (la detección se equivoca con muletillas y frases cortas).
 - **Muestra la forma de onda del audio.** Antes de transcribir se puede escuchar y elegir un tramo: arrastrando sobre la onda, escribiendo el minuto en «Desde» y «Hasta» o con «Marcar», que usa el momento que está sonando.
-- **El texto aparece mientras avanza.** Se puede pausar, detener y seguir después desde donde quedó.
+- **El texto aparece mientras avanza.** Se puede pausar, detener y seguir después desde donde quedó. Al detener o terminar se cierra el modelo y se libera la memoria; al seguir se vuelve a cargar desde la caché.
 - **Marca las palabras dudosas**, las que el modelo no está seguro de haber oído bien, para revisar solo esas. Se elige cuántas marcar: pocas, normal o muchas. También aparecen como rayitas bajo la onda.
 - **Permite corregir en la página.** Al tocar una palabra suena ese momento y se puede corregir. «Revisar» recorre las dudosas una por una. Se pueden unir palabras («Lolla palooza» → «Lollapalooza») y aplicar una corrección a todas las veces que aparece.
 - **Recuerda las correcciones.** Las que se marcan con «recordar» se aplican solas en lo que siga llegando y en los próximos audios. Quedan guardadas en el navegador y se pueden borrar en Ajustes.
@@ -34,6 +34,8 @@ Como referencia, en un notebook con gráfica integrada Intel y 8 GB de RAM, el m
 ## Cómo funciona
 
 - **Ejecución:** [Transformers.js](https://github.com/huggingface/transformers.js) corre el modelo (versión ONNX de [onnx-community](https://huggingface.co/onnx-community)) sobre WebGPU, o sobre el procesador si no hay WebGPU, dentro de un Web Worker para no congelar la página.
+- **Varios núcleos en CPU:** la página se sirve con aislamiento entre orígenes (cabeceras COOP y COEP en `public/_headers`), que es lo que permite al motor usar varios hilos. Sin eso usa un solo núcleo. Se usan hasta 4 hilos (2 en iPhone y iPad); si no carga con varios, se recuerda y se usa uno.
+- **Animaciones:** el fondo del panel solo se mueve al inicio y con el audio listo, a 30 cuadros por segundo, y nunca en equipos sin tarjeta gráfica. Mientras se transcribe todo queda quieto salvo un pulso liviano en la onda.
 - **Audios largos:** Whisper procesa 30 segundos a la vez. El audio se corta en tramos de menos de 30 s, en el punto más silencioso entre los 18 y los 29,5 s, para no partir palabras. Los tramos sin voz se saltan, porque Whisper tiende a inventar frases en el silencio. Si el modelo termina un tramo antes de tiempo y queda voz, ese resto se transcribe aparte.
 - **Palabras dudosas:** durante la generación se guarda la probabilidad que el modelo le dio a cada token. Una palabra es tan segura como su token menos seguro, sin contar la puntuación.
 - **Bucles de repetición:** con ruido o silencio, Whisper a veces repite lo mismo («. . . . .»). Cuando pasa, se detiene ese tramo y se reintenta con algo de azar (temperatura 0,4 y luego 0,8), como hace la versión original de Whisper. Si no se arregla, se borra la parte repetida y queda un aviso para escuchar ese tramo.

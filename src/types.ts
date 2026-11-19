@@ -33,7 +33,8 @@ export const MODELS: ModelInfo[] = [
 
 export type ToWorker =
   /** `ios`: iPhone o iPad, que necesitan una copia del motor con menos memoria reservada. */
-  | { type: 'load'; model: ModelKey; device: 'webgpu' | 'wasm'; fp16: boolean; ios: boolean }
+  /** `threads`: hilos del procesador para el modelo en CPU (solo si la página está aislada). */
+  | { type: 'load'; model: ModelKey; device: 'webgpu' | 'wasm'; fp16: boolean; ios: boolean; threads: number }
   /**
    * Transcribe el tramo entre `start` y `end` (segundos). `audio` va la primera vez;
    * para seguir después de detener, el worker usa el audio que ya tiene.

@@ -129,9 +129,13 @@ export class Waveform {
     this.pulse = on;
     cancelAnimationFrame(this.raf);
     if (on && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const tick = () => {
-        this.draw();
+      // Unos 12 cuadros por segundo bastan para el pulso y casi no restan al modelo.
+      let last = 0;
+      const tick = (now: number) => {
         this.raf = requestAnimationFrame(tick);
+        if (now - last < 80) return;
+        last = now;
+        this.draw();
       };
       this.raf = requestAnimationFrame(tick);
     } else this.draw();

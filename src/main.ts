@@ -66,8 +66,10 @@ function setState(state: State) {
   document.body.dataset.state = state;
   wave.mode = state === 'ready' ? 'select' : state === 'working' || state === 'done' ? 'play' : 'none';
   wave.redraw();
-  // El fondo se ve siempre; se mueve solo cuando el modelo no está trabajando.
-  stageBg.set(true, state !== 'working' && state !== 'done');
+  // El fondo se ve siempre, pero solo se mueve al inicio y con el audio listo: mientras
+  // se abre el audio, se prepara el modelo o se transcribe, queda quieto para no quitarle
+  // procesador. En equipos sin tarjeta gráfica no se mueve nunca.
+  stageBg.set(true, device === 'webgpu' && (state === 'empty' || state === 'ready'));
 }
 
 function state(): State {
@@ -129,6 +131,7 @@ async function detectDevice() {
   if (forced >= 1 && forced <= 8) batch = Math.floor(forced);
 
   deviceNote.hidden = device === 'webgpu';
+  setState(state()); // el fondo se mueve o no según el dispositivo
 }
 
 /* ---------- Modelos ---------- */
@@ -343,6 +346,7 @@ async function run() {
   try {
     await prepareModel(selected);
     await transcribeRecovering(job.start, job.end, audio);
+    releaseModel();
   } catch (err) {
     fail(err);
   } finally {
@@ -351,12 +355,31 @@ async function run() {
   }
 }
 
-/** Sigue transcribiendo desde donde se detuvo. El worker todavía tiene el audio. */
+/**
+ * Al terminar o detener se cierra el modelo, para devolver la memoria (en un computador
+ * puede pasar de 1 GB). Seguir o transcribir otro audio lo vuelve a cargar desde la caché.
+ */
+function releaseModel() {
+  worker?.terminate();
+  worker = null;
+  loadedModel = null;
+}
+
+/** Sigue transcribiendo desde donde se detuvo: vuelve a abrir el audio y a cargar el modelo. */
 async function continueFrom() {
-  if (running || stoppedAt == null || !worker) return;
+  if (running || stoppedAt == null || !file) return;
   running = true;
   try {
-    await transcribeRecovering(stoppedAt, job.end, null);
+    let audio: Float32Array | null = null;
+    if (!worker) {
+      resumeRow.hidden = true;
+      setState('preparing');
+      setStage('Abriendo el audio', 'Leyendo el archivo', null);
+      audio = await decodeAudio(await readFile(file, () => {}));
+      await prepareModel(selected);
+    }
+    await transcribeRecovering(stoppedAt, job.end, audio);
+    releaseModel();
   } catch (err) {
     fail(err);
   } finally {
@@ -381,9 +404,17 @@ async function prepareModel(model: ModelKey) {
   const step1 = cached ? 'Leyendo el modelo guardado' : 'Descargando el modelo';
   const where = device === 'webgpu' ? 'en la tarjeta gráfica' : 'en memoria';
   setStage('Preparando el modelo', `1 de 3 · ${step1}`, 0);
-  send({ type: 'load', model, device, fp16, ios });
+  // Hilos del procesador para el modelo en CPU. En iPhone y iPad, dos, por la memoria.
+  // Si con varios hilos no carga, se recuerda y se usa uno solo.
+  const threads =
+    localStorage.getItem('hilos') === '1'
+      ? 1
+      : ios
+        ? 2
+        : Math.min(4, Math.max(1, Math.ceil((navigator.hardwareConcurrency || 2) / 2)));
+  send({ type: 'load', model, device, fp16, ios, threads });
   let filesDone = false;
-  await until('ready', (msg) => {
+  const ready = until('ready', (msg) => {
     if (msg.type === 'download' && !filesDone) {
       if (msg.total > 0 && msg.loaded >= msg.total) {
         filesDone = true;
@@ -399,6 +430,17 @@ async function prepareModel(model: ModelKey) {
       setStage('Preparando el modelo', '3 de 3 · Primera prueba', null);
     }
   });
+  try {
+    await ready;
+  } catch (err) {
+    const text = err instanceof Error ? err.message : String(err);
+    if (device !== 'wasm' || threads === 1 || /fetch|network|Failed to load/i.test(text)) throw err;
+    console.warn('No cargó con varios hilos; se intenta con uno.', err);
+    localStorage.setItem('hilos', '1');
+    worker?.terminate();
+    worker = null;
+    return prepareModel(model);
+  }
   loadedModel = model;
 }
 
@@ -1086,10 +1128,19 @@ function saveRules() {
   renderVocab();
 }
 
+/* En Ajustes, la lista va en su propia vista, para que no alargue el panel. */
+function showVocab(open: boolean) {
+  $('set-vocab').hidden = !open;
+  $('set-main').hidden = open;
+}
+$('vocab-open').addEventListener('click', () => showVocab(true));
+$('vocab-back').addEventListener('click', () => showVocab(false));
+
 /** La lista de correcciones guardadas, en Ajustes. */
 function renderVocab() {
   const box = $('vocab');
   box.innerHTML = '';
+  $('vocab-count').textContent = String(rules.length);
   if (!rules.length) {
     const p = document.createElement('p');
     p.className = 'vocab-empty';
@@ -1510,6 +1561,7 @@ renderVocab();
 
 function toggleSettings(open = settingsBox.hidden) {
   settingsBox.hidden = !open;
+  if (open) showVocab(false);
   settingsBtn.setAttribute('aria-expanded', String(open));
 }
 settingsBtn.addEventListener('click', () => toggleSettings());

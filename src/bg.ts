@@ -56,11 +56,13 @@ export class StageBackground {
     cancelAnimationFrame(this.raf);
     if (run) {
       this.lastFrame = performance.now();
+      // A 30 cuadros por segundo: se mueve lento y así gasta la mitad.
       const tick = (now: number) => {
+        this.raf = requestAnimationFrame(tick);
+        if (now - this.lastFrame < 30) return;
         this.time += Math.min(0.1, (now - this.lastFrame) / 1000);
         this.lastFrame = now;
         this.draw();
-        this.raf = requestAnimationFrame(tick);
       };
       this.raf = requestAnimationFrame(tick);
     } else if (visible) this.draw();

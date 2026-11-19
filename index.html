@@ -59,6 +59,14 @@
             <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3a2 2 0 0 1 1.5-3.3H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3Zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg>
           </button>
           <div class="settings" id="settings" hidden>
+            <div class="set-vocab" id="set-vocab" hidden>
+              <button class="set-back" id="vocab-back">
+                <svg viewBox="0 0 24 24"><path d="M15.7 5.3a1 1 0 0 1 0 1.4L10.4 12l5.3 5.3a1 1 0 0 1-1.4 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.4 0Z"/></svg>
+                Correcciones guardadas
+              </button>
+              <div class="vocab" id="vocab"></div>
+            </div>
+            <div id="set-main">
             <p class="set-label">Tema</p>
             <div class="seg-control" id="theme-opts" role="radiogroup" aria-label="Tema">
               <button data-theme-opt="auto">Automático</button>
@@ -74,13 +82,18 @@
               <button data-pattern="bars">Barras</button>
               <button data-pattern="none">Liso</button>
             </div>
-            <p class="set-label">Correcciones guardadas</p>
-            <div class="vocab" id="vocab"></div>
+            <button class="set-row" id="vocab-open">
+              <span>Correcciones guardadas</span>
+              <span class="set-row-end"><span id="vocab-count">0</span>
+                <svg viewBox="0 0 24 24"><path d="M8.3 5.3a1 1 0 0 1 1.4 0l6 6a1 1 0 0 1 0 1.4l-6 6a1 1 0 0 1-1.4-1.4l5.3-5.3-5.3-5.3a1 1 0 0 1 0-1.4Z"/></svg>
+              </span>
+            </button>
             <label class="set-switch">
               <span>Sonido al terminar</span>
               <input type="checkbox" id="sound-on" />
             </label>
             <p class="set-version" id="version"></p>
+            </div>
           </div>
         </div>
 
@@ -143,7 +156,7 @@
           </button>
         </div>
         <p class="device-note only-ready" id="device-note" hidden>
-          <span>En este dispositivo la transcripción va a ser lenta.</span>
+          <span>En este dispositivo la transcripción va a ser lenta. Cierra otras apps y pestañas para que vaya mejor.</span>
           <span class="info" tabindex="0" role="button" aria-label="Más información" aria-describedby="device-tip">
             <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 8a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1Zm0-4a1.25 1.25 0 1 0 0 2.5A1.25 1.25 0 0 0 12 6Z"/></svg>
             <span class="tip" id="device-tip" role="tooltip">

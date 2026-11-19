@@ -560,7 +560,17 @@ body[data-state='preparing'] .status-title::after { animation: none; }
 .set-switch { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; font: 600 13px var(--display); cursor: pointer; }
 .set-switch input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
 
-.vocab { max-height: 150px; overflow-y: auto; }
+.vocab { max-height: 300px; overflow-y: auto; margin-top: 8px; }
+.set-row, .set-back {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  font: 600 13px var(--display); color: var(--stage-ink); padding: 8px 0; text-align: left;
+}
+.set-row { border-top: 1px solid var(--stage-line); border-bottom: 1px solid var(--stage-line); margin-top: 4px; }
+.set-row:hover { color: var(--accent-strong, var(--stage-ink)); }
+.set-row-end { display: inline-flex; align-items: center; gap: 4px; color: var(--stage-muted); }
+.set-row svg, .set-back svg { width: 16px; height: 16px; fill: currentColor; }
+.set-back { justify-content: flex-start; gap: 6px; padding-top: 0; }
+.set-back:hover { color: var(--stage-muted); }
 .vocab-empty { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--stage-muted); }
 .vocab-item { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 13.5px; }
 .vocab-item .from { color: var(--stage-muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--stage-muted) 60%, transparent); }

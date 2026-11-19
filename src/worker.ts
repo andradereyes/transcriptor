@@ -16,9 +16,6 @@ import { cleanSegments, findRepetition, tokensToSegments, type TokenInfo } from 
 import { MODELS, type FromWorker, type Segment, type ToWorker } from './types';
 
 env.allowLocalModels = false;
-// Sin aislamiento entre orígenes no hay hilos de todos modos; pedir uno solo evita que el
-// motor intente reservar memoria para varios (en iPhone/iPad eso puede fallar).
-if (!self.crossOriginIsolated && env.backends.onnx.wasm) env.backends.onnx.wasm.numThreads = 1;
 
 const post = (msg: FromWorker) => self.postMessage(msg);
 
@@ -183,23 +180,27 @@ async function load(msg: Extract<ToWorker, { type: 'load' }>) {
   const info = MODELS.find((m) => m.key === msg.model)!;
   const t0 = performance.now();
 
-  // En iPhone y iPad, el motor normal reserva 4 GB de memoria al arrancar y Safari no lo
-  // permite («Out of memory» antes de cargar el modelo). Se usa una copia con 1 GB
-  // (ver scripts/patch-ort.mjs). El binario grande (asyncify, para WebGPU) viene del CDN.
-  if (msg.ios) {
-    const onnx = env.backends.onnx as any;
-    const origin = self.location.origin;
-    const version = onnx.versions?.web;
-    onnx.wasm.wasmPaths =
-      msg.device === 'webgpu'
-        ? {
-            mjs: `${origin}/ort/ort-wasm-simd-threaded.asyncify.ios.mjs`,
-            wasm: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${version}/dist/ort-wasm-simd-threaded.asyncify.wasm`,
-          }
-        : {
-            mjs: `${origin}/ort/ort-wasm-simd-threaded.ios.mjs`,
-            wasm: `${origin}/ort/ort-wasm-simd-threaded.wasm`,
-          };
+  // El motor de ONNX Runtime para la CPU se sirve desde la misma página: así puede usar
+  // varios hilos (núcleos del procesador). En iPhone y iPad el motor normal reserva 4 GB
+  // de memoria al arrancar y Safari no lo permite; se usa una copia con 1 GB (ver
+  // scripts/patch-ort.mjs). Con WebGPU el trabajo pesado lo hace la tarjeta gráfica: un
+  // hilo basta, y el motor para WebGPU (asyncify, muy grande) viene del CDN.
+  const onnx = env.backends.onnx as any;
+  const origin = self.location.origin;
+  if (msg.device === 'wasm') {
+    onnx.wasm.wasmPaths = {
+      mjs: `${origin}/ort/ort-wasm-simd-threaded${msg.ios ? '.ios' : ''}.mjs`,
+      wasm: `${origin}/ort/ort-wasm-simd-threaded.wasm`,
+    };
+    onnx.wasm.numThreads = self.crossOriginIsolated ? msg.threads : 1;
+  } else {
+    onnx.wasm.numThreads = 1;
+    if (msg.ios) {
+      onnx.wasm.wasmPaths = {
+        mjs: `${origin}/ort/ort-wasm-simd-threaded.asyncify.ios.mjs`,
+        wasm: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${onnx.versions?.web}/dist/ort-wasm-simd-threaded.asyncify.wasm`,
+      };
+    }
   }
 
   const progress_callback = (p: any) => {

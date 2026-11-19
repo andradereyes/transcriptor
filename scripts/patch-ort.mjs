@@ -21,4 +21,7 @@ for (const name of ['ort-wasm-simd-threaded', 'ort-wasm-simd-threaded.asyncify']
 // El binario sin asyncify pesa ~14 MB y se sirve desde la página; el asyncify (~26 MB)
 // supera el límite por archivo de Cloudflare y se toma del CDN.
 copyFileSync(`${src}/ort-wasm-simd-threaded.wasm`, `${out}/ort-wasm-simd-threaded.wasm`);
-console.log('Motor para iOS listo en public/ort/');
+// La versión normal también se sirve desde la página: en CPU se usan varios hilos, y el
+// motor solo puede crearlos si su archivo viene del mismo sitio.
+copyFileSync(`${src}/ort-wasm-simd-threaded.mjs`, `${out}/ort-wasm-simd-threaded.mjs`);
+console.log('Motor de ONNX Runtime listo en public/ort/');

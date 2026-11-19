@@ -438,6 +438,7 @@ async function run() {
   // dentro del tramo elegido; lo ya transcrito se salta.
   const parts = appendMode ? missingParts(selection) : [selection ?? { start: 0, end: duration }];
   job = parts[0] ?? { start: 0, end: 0 };
+  restartsTotal = 0;
   if (!appendMode) {
     resetText();
     currentId = crypto.randomUUID();
@@ -526,8 +527,9 @@ async function prepareModel(model: ModelKey) {
     localStorage.getItem('hilos') === '1'
       ? 1
       : ios
-        ? 1
+        ? 2
         : Math.min(4, Math.max(1, Math.ceil((navigator.hardwareConcurrency || 2) / 2)));
+  usedThreads = device === 'wasm' && crossOriginIsolated ? threads : 1;
   send({ type: 'load', model, device, fp16, ios, threads });
   let filesDone = false;
   const ready = until('ready', (msg) => {
@@ -560,6 +562,10 @@ async function prepareModel(model: ModelKey) {
   loadedModel = model;
 }
 
+/** Para la línea final de datos: hilos usados y reinicios por memoria o caídas. */
+let usedThreads = 1;
+let restartsTotal = 0;
+
 /** Hasta dónde llegó lo transcrito en el intento actual (segundos). */
 let doneUpTo = 0;
 
@@ -582,6 +588,7 @@ async function transcribeRecovering(from: number, to: number, audio: Pcm | null,
       else stuck++;
       if (!isRecoverable(err) || stuck > 2 || restarts >= 20 || !f) throw err;
       console.warn('Sin memoria: se reinicia el modelo y sigue desde', doneUpTo, err);
+      restartsTotal++;
       from = doneUpTo;
       worker?.terminate();
       worker = null;
@@ -710,6 +717,7 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
       if (msg.seconds > anchor.sec) onReal(Math.max(lastDone, msg.seconds));
     } else if (msg.type === 'status' && msg.text === 'recovering') {
       // Se acabó la memoria: el worker recarga el modelo y repite el tramo. No se pierde nada.
+      restartsTotal++;
       setStage('Liberando memoria', `Sigue desde ${formatTime(lastDone)} en un momento`, null);
     }
   }, 150_000).finally(() => clearInterval(timer));
@@ -730,10 +738,14 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
   wave.setDone(0, audioEl.currentTime);
   clockEl.textContent = `${formatTime(audioEl.currentTime)} / ${formatTime(duration)}`;
   const words = segments.reduce((n, s) => n + s.words.length, 0);
+  const retried = done.timings.filter((t) => t.tries > 1).length;
   statsEl.textContent =
     `${words.toLocaleString('es')} palabras · ${formatTime(done.ms / 1000)} de proceso ` +
     `(${((Math.min(to, stoppedAt ?? to) - from) / (done.ms / 1000)).toFixed(1).replace('.', ',')}× tiempo real) · ` +
-    `${modelName} · ${device === 'webgpu' ? 'GPU' : 'CPU'} · lote de ${batch}`;
+    `${modelName} · ${device === 'webgpu' ? 'GPU' : `CPU, ${usedThreads === 1 ? '1 núcleo' : `${usedThreads} núcleos`}`} · lote de ${batch}` +
+    // Datos para diagnosticar con una captura: tramos repetidos y reinicios.
+    (retried ? ` · ${retried} ${retried === 1 ? 'tramo repetido' : 'tramos repetidos'}` : '') +
+    (restartsTotal ? ` · ${restartsTotal} ${restartsTotal === 1 ? 'reinicio' : 'reinicios'}` : '');
   console.table(
     done.timings.map((t) => ({
       'audio del lote (s)': t.audioS,

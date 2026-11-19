@@ -392,7 +392,9 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
     if (report) console.warn(`Tramo en ${offsets[i].toFixed(1)} s: el modelo se repitió, reintentando.`);
     base = offsets[i];
     const textCount = (a: Attempt) => a.generated.filter((id) => id < info.eos).length;
-    for (const temperature of RETRY_TEMPERATURES) {
+    // En CPU cada reintento cuesta lo mismo que el tramo entero: se hace uno solo.
+    const temps = lastLoad?.device === 'wasm' ? RETRY_TEMPERATURES.slice(0, 1) : RETRY_TEMPERATURES;
+    for (const temperature of temps) {
       tries++;
       const [retry] = await generate(features[i], temperature, onStep);
       if (!retry.repeated || textCount(retry) > textCount(attempts[i])) attempts[i] = retry;

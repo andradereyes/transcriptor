@@ -117,10 +117,6 @@ async function detectDevice() {
   // le da poca memoria a cada pestaña, así que el modelo grande puede cerrarla.
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (ios) recommended = 'small';
-  // En iPhone y iPad el explorador atenúa los archivos que no calzan con el filtro de tipos,
-  // y algunas grabaciones propias no se reconocen como audio. Ahí se deja elegir cualquier
-  // archivo; si no sirve, el mensaje de error lo explica.
-  if (ios) fileInput.removeAttribute('accept');
   else if (device === 'webgpu' && fp16 && vendor !== 'intel' && memory >= 8) recommended = 'turbo';
   else if (device === 'webgpu' || memory >= 8) recommended = 'small';
   else recommended = 'base';
@@ -1378,6 +1374,9 @@ function formatBytes(b: number): string {
 }
 
 /* ---------- Inicio ---------- */
+
+// Versión publicada, para confirmar que el navegador cargó la página nueva.
+$('version').textContent = `Versión ${__BUILD__}`;
 
 applyAppearance();
 setState('empty');

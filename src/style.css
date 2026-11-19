@@ -535,3 +535,5 @@ body[data-state='preparing'] .status-title::after { animation: none; }
 
 .set-switch { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; font: 600 13px var(--display); cursor: pointer; }
 .set-switch input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+
+.set-version { margin: 12px 0 0; font-size: 11.5px; color: var(--stage-muted); text-align: right; }

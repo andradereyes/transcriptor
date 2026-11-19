@@ -10,7 +10,13 @@ const dropUnusedWasm = (): Plugin => ({
   },
 });
 
+/** Fecha y hora de compilación en hora de Chile, para mostrar la versión en la página. */
+const build = new Intl.DateTimeFormat('es-CL', {
+  timeZone: 'America/Santiago', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+}).format(new Date());
+
 export default defineConfig({
+  define: { __BUILD__: JSON.stringify(build) },
   optimizeDeps: { exclude: ['@huggingface/transformers'] },
   plugins: [dropUnusedWasm()],
   worker: { format: 'es', plugins: () => [dropUnusedWasm()] },

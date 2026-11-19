@@ -548,19 +548,27 @@ body[data-state='preparing'] .status-title::after { animation: none; }
 
 /* ---------- Alrededor del panel ---------- */
 
-/* Resplandor del color de acento detrás del panel y una trama de puntos tenue. */
+/* Trama de fondo (se elige en Apariencia): puntos, ondas, barras de sonido o nada.
+   Se pinta con el color elegido, a través de una máscara con el dibujo. */
 .backdrop {
   position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background:
-    radial-gradient(60% 50% at 50% 42%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
-    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ink) 14%, transparent) 1px, transparent 1.6px) 0 0 / 22px 22px;
-  -webkit-mask-image: radial-gradient(75% 70% at 50% 45%, #000 30%, transparent 85%);
-  mask-image: radial-gradient(75% 70% at 50% 45%, #000 30%, transparent 85%);
+  --k: 38%;
+  background: color-mix(in srgb, var(--accent) var(--k), transparent);
+  -webkit-mask-repeat: repeat; mask-repeat: repeat;
   transition: opacity .6s;
 }
+:root[data-theme='dark'] .backdrop { background: color-mix(in srgb, var(--accent) calc(var(--k) * .7), transparent); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .backdrop { background: color-mix(in srgb, var(--accent) calc(var(--k) * .7), transparent); }
+}
+:root[data-pattern='dots'] .backdrop, :root:not([data-pattern]) .backdrop { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='11' cy='11' r='1.4'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='11' cy='11' r='1.4'/%3E%3C/svg%3E"); }
+:root[data-pattern='waves'] .backdrop { --k: 24%; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='40'%3E%3Cpath d='M0 20 Q16 12 32 20 T64 20' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='40'%3E%3Cpath d='M0 20 Q16 12 32 20 T64 20' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E"); }
+:root[data-pattern='bars'] .backdrop { --k: 24%; -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='96'%3E%3Cg fill='black'%3E%3Crect x='20' y='26' width='2.2' height='6' rx='1.1'/%3E%3Crect x='25' y='22' width='2.2' height='14' rx='1.1'/%3E%3Crect x='30' y='24' width='2.2' height='10' rx='1.1'/%3E%3Crect x='35' y='20' width='2.2' height='18' rx='1.1'/%3E%3Crect x='40' y='25' width='2.2' height='8' rx='1.1'/%3E%3Crect x='84' y='74' width='2.2' height='8' rx='1.1'/%3E%3Crect x='89' y='70' width='2.2' height='16' rx='1.1'/%3E%3Crect x='94' y='73' width='2.2' height='10' rx='1.1'/%3E%3Crect x='99' y='75' width='2.2' height='6' rx='1.1'/%3E%3C/g%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='96'%3E%3Cg fill='black'%3E%3Crect x='20' y='26' width='2.2' height='6' rx='1.1'/%3E%3Crect x='25' y='22' width='2.2' height='14' rx='1.1'/%3E%3Crect x='30' y='24' width='2.2' height='10' rx='1.1'/%3E%3Crect x='35' y='20' width='2.2' height='18' rx='1.1'/%3E%3Crect x='40' y='25' width='2.2' height='8' rx='1.1'/%3E%3Crect x='84' y='74' width='2.2' height='8' rx='1.1'/%3E%3Crect x='89' y='70' width='2.2' height='16' rx='1.1'/%3E%3Crect x='94' y='73' width='2.2' height='10' rx='1.1'/%3E%3Crect x='99' y='75' width='2.2' height='6' rx='1.1'/%3E%3C/g%3E%3C/svg%3E"); }
+:root[data-pattern='none'] .backdrop { display: none; }
 body.has-text .backdrop { opacity: .45; }
 
-.topbar { display: flex; align-items: center; justify-content: flex-end; padding-top: 18px; padding-bottom: 0; }
+/* «¿Cómo funciona?» va en la esquina de la página, no alineado con el panel. */
+.topbar { position: fixed; top: 14px; right: 16px; z-index: 5; }
 .how-btn { font: 600 14px var(--display); color: var(--muted); padding: 7px 12px; border-radius: 8px; }
 .how-btn:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
 
@@ -572,27 +580,21 @@ body.has-text .backdrop { opacity: .45; }
 .how[open] { animation: pop-in .2s ease; }
 .how h2 { margin: 0 0 14px; font: 700 20px var(--display); }
 .how ol { margin: 0 0 18px; padding: 0; list-style: none; counter-reset: paso; display: grid; gap: 14px; }
-.how li { counter-increment: paso; display: grid; grid-template-columns: 30px 1fr; gap: 2px 12px; font-size: 14.5px; color: var(--stage-muted); }
+.how li { counter-increment: paso; display: flex; align-items: center; gap: 12px; color: var(--stage-ink); font: 600 15.5px var(--display); }
 .how li::before {
-  content: counter(paso); grid-row: span 2; width: 28px; height: 28px; border-radius: 50%;
+  content: counter(paso); flex: none; width: 28px; height: 28px; border-radius: 50%;
   display: grid; place-items: center; font: 700 14px var(--display);
   background: var(--accent); color: var(--accent-ink);
 }
-.how li strong { color: var(--stage-ink); font: 650 15px var(--display); }
+.how-note {
+  margin: 0 0 18px; padding: 12px 14px; border-radius: 10px; font-size: 13.5px; line-height: 1.5;
+  background: var(--stage-2); color: var(--stage-muted);
+}
 .how form { display: flex; justify-content: flex-end; }
 
-.perks {
-  list-style: none; margin: 18px 0 0; padding: 0;
-  display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 22px;
-  font-size: 13.5px; color: var(--muted);
-}
-.perks li { display: inline-flex; align-items: center; gap: 7px; }
-.perks svg { width: 17px; height: 17px; color: var(--accent); }
-body:not([data-state='empty']) .perks { display: none; }
 
 @media (max-width: 640px) {
-  .topbar { padding: 12px 16px 0; }
-  .perks { flex-direction: column; align-items: center; gap: 8px; }
+  .topbar { top: 10px; right: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .logo .eq { animation: none !important; }

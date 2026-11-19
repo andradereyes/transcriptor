@@ -83,8 +83,11 @@ export class StageBackground {
     const white: Rgb = [255, 255, 255];
 
     // Degradado del color elegido: oscuro en modo oscuro, claro en modo claro.
-    const top = this.dark ? mix(accent, black, 0.6) : mix(accent, white, 0.55);
-    const bottom = this.dark ? mix(accent, black, 0.88) : mix(accent, white, 0.85);
+    // En modo oscuro, un gris casi neutro con apenas un tono del color (el color pleno
+    // sobre negro se ve demasiado «gamer»).
+    const ink: Rgb = [31, 28, 36];
+    const top = this.dark ? mix(ink, accent, 0.16) : mix(accent, white, 0.55);
+    const bottom = this.dark ? mix(ink, black, 0.25) : mix(accent, white, 0.85);
     const bg = ctx.createLinearGradient(0, 0, 0, REF * 1.6);
     bg.addColorStop(0, css(top));
     bg.addColorStop(1, css(bottom));
@@ -94,7 +97,7 @@ export class StageBackground {
     // Brillo suave detrás de la cinta.
     const glow = ctx.createLinearGradient(0, REF * 0.3, 0, REF * 0.8);
     glow.addColorStop(0, css(white, 0));
-    glow.addColorStop(0.5, css(white, this.dark ? 0.06 : 0.2));
+    glow.addColorStop(0.5, css(white, this.dark ? 0.03 : 0.2));
     glow.addColorStop(1, css(white, 0));
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, w, h);
@@ -108,7 +111,7 @@ export class StageBackground {
       for (let i = 0; i < LINES; i++) {
         const f = i / (LINES - 1);
         const edge = 1 - Math.abs(f - 0.5) * 2; // más opacas al centro de la cinta
-        ctx.strokeStyle = css(white, (this.dark ? 0.16 : 0.42) * (0.25 + 0.75 * edge));
+        ctx.strokeStyle = css(white, (this.dark ? 0.1 : 0.42) * (0.25 + 0.75 * edge));
         ctx.beginPath();
         for (let x = 0; x <= w + 16; x += 16) {
           const u = x / Math.max(w, 1);
@@ -131,7 +134,7 @@ export class StageBackground {
       const y = ((((i * 0.37) % 1) - t / period) % 1 + 1) % 1;
       const x = ((i * 0.618) % 1) * w + 20 * Math.sin(t * 0.4 + i);
       const twinkle = 0.5 + 0.5 * Math.sin(t * (1.2 + (i % 4) * 0.3) + i);
-      ctx.fillStyle = css(white, (this.dark ? 0.4 : 0.75) * twinkle);
+      ctx.fillStyle = css(white, (this.dark ? 0.28 : 0.75) * twinkle);
       // Se repiten cada REF píxeles hacia abajo para cubrir paneles más altos.
       for (let k = 0; y * REF + k * REF < h; k++) {
         ctx.beginPath();

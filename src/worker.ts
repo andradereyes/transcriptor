@@ -143,6 +143,42 @@ class InterruptStop extends StoppingCriteria {
   }
 }
 
+let lastLoad: Extract<ToWorker, { type: 'load' }> | null = null;
+
+/**
+ * Carga los pesos. En CPU (wasm) se desactiva la reserva de memoria por bloques de
+ * ONNX Runtime: crece con cada tramo y no se devuelve, y en iPad llegaba al tope de
+ * memoria a los pocos minutos.
+ */
+function loadModel(msg: Extract<ToWorker, { type: 'load' }>, progress_callback?: (p: any) => void) {
+  const info = MODELS.find((m) => m.key === msg.model)!;
+  const dtype =
+    msg.device === 'webgpu'
+      ? { encoder_model: msg.fp16 ? 'fp16' : 'fp32', decoder_model_merged: 'q4' }
+      : { encoder_model: 'q8', decoder_model_merged: 'q8' };
+  return WhisperForConditionalGeneration.from_pretrained(info.id, {
+    device: msg.device,
+    dtype: dtype as any,
+    progress_callback,
+    ...(msg.device === 'wasm' ? { session_options: { enableCpuMemArena: false, enableMemPattern: false } as any } : {}),
+  });
+}
+
+/** Libera el modelo y lo vuelve a cargar desde la caché, para recuperar memoria. */
+async function reloadModel() {
+  post({ type: 'status', text: 'recovering' });
+  try {
+    await (model as any)?.dispose?.();
+  } catch {
+    /* si no se puede liberar, igual se intenta cargar de nuevo */
+  }
+  model = null;
+  model = (await loadModel(lastLoad!)) as WhisperForConditionalGeneration;
+}
+
+const isMemoryError = (err: unknown) =>
+  /memory|allocation|OOM|bad_alloc/i.test(err instanceof Error ? `${err.name} ${err.message}` : String(err));
+
 async function load(msg: Extract<ToWorker, { type: 'load' }>) {
   const info = MODELS.find((m) => m.key === msg.model)!;
   const t0 = performance.now();
@@ -166,23 +202,13 @@ async function load(msg: Extract<ToWorker, { type: 'load' }>) {
           };
   }
 
-  // En WebGPU: encoder en fp16 si la tarjeta lo permite, decoder cuantizado a 4 bits.
-  // En CPU (wasm): todo cuantizado a 8 bits.
-  const dtype =
-    msg.device === 'webgpu'
-      ? { encoder_model: msg.fp16 ? 'fp16' : 'fp32', decoder_model_merged: 'q4' }
-      : { encoder_model: 'q8', decoder_model_merged: 'q8' };
-
   const progress_callback = (p: any) => {
     if (p.status === 'progress_total') post({ type: 'download', loaded: p.loaded, total: p.total });
   };
 
+  lastLoad = msg;
   const [m, proc, tok] = await Promise.all([
-    WhisperForConditionalGeneration.from_pretrained(info.id, {
-      device: msg.device,
-      dtype: dtype as any,
-      progress_callback,
-    }),
+    loadModel(msg, progress_callback),
     AutoProcessor.from_pretrained(info.id),
     AutoTokenizer.from_pretrained(info.id),
   ]);
@@ -449,6 +475,7 @@ async function transcribe(input: Float32Array | null, batch: number, rangeStart:
 
   let i = 0;
   let stoppedAt: number | null = null;
+  let memoryRetries = 0;
   while (i < chunks.length) {
     if (await checkpoint()) {
       stoppedAt = chunks[i].start / SAMPLE_RATE;
@@ -474,12 +501,22 @@ async function transcribe(input: Float32Array | null, batch: number, rangeStart:
         done.push(idx >= 0 ? await complete(c.start, c.end, results[idx]) : []);
       }
     } catch (err) {
+      // Sin memoria: se libera el modelo, se vuelve a cargar y se repite el lote.
+      if (isMemoryError(err) && memoryRetries < 3) {
+        console.warn('Sin memoria: se recarga el modelo y se repite el tramo.', err);
+        memoryRetries++;
+        batchSize = 1;
+        await reloadModel();
+        i = groupStart;
+        continue;
+      }
       if (!(err instanceof Interrupted)) throw err;
       // Se pausó o se detuvo en medio del lote: se descarta y se repite desde su inicio.
       i = groupStart;
       continue;
     }
 
+    memoryRetries = 0;
     // Entregar los resultados en orden.
     group.forEach((c, k) => {
       const doneSeconds = c.end / SAMPLE_RATE;

@@ -12,26 +12,21 @@
   <body data-state="empty">
     <div class="backdrop" aria-hidden="true"></div>
 
-    <header class="topbar wrap">
+    <header class="topbar">
       <button class="how-btn" id="how-btn">¿Cómo funciona?</button>
     </header>
 
     <dialog class="how" id="how">
       <h2>Así funciona</h2>
       <ol>
-        <li>
-          <strong>Elige un audio o un video.</strong>
-          Se procesa en tu dispositivo: no se sube a ningún lado.
-        </li>
-        <li>
-          <strong>Elige el modelo.</strong>
-          Se descarga una sola vez y queda guardado. Si quieres, transcribe solo una parte.
-        </li>
-        <li>
-          <strong>Revisa y corrige.</strong>
-          Las palabras dudosas quedan marcadas; tócalas para escuchar y corregir.
-        </li>
+        <li>Elige un audio o un video.</li>
+        <li>Elige el modelo.</li>
+        <li>Revisa, corrige y exporta.</li>
       </ol>
+      <p class="how-note">
+        A diferencia de los servicios en línea, el audio nunca se sube a un servidor y todo pasa en tu dispositivo.
+        Por eso es gratis, sin cuenta y sin límite de minutos, aunque la velocidad depende de tu equipo.
+      </p>
       <form method="dialog"><button class="chip-btn accent">Entendido</button></form>
     </dialog>
 
@@ -72,6 +67,13 @@
             </div>
             <p class="set-label">Color</p>
             <div class="swatches" id="swatches" role="radiogroup" aria-label="Color"></div>
+            <p class="set-label">Fondo</p>
+            <div class="seg-control" id="pattern-opts" role="radiogroup" aria-label="Fondo">
+              <button data-pattern="dots">Puntos</button>
+              <button data-pattern="waves">Ondas</button>
+              <button data-pattern="bars">Barras</button>
+              <button data-pattern="none">Liso</button>
+            </div>
             <label class="set-switch">
               <span>Sonido al terminar</span>
               <input type="checkbox" id="sound-on" />
@@ -205,20 +207,6 @@
         </div>
       </section>
 
-      <ul class="perks">
-        <li>
-          <svg viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 1 5 5v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5Zm0 2a3 3 0 0 0-3 3v3h6V7a3 3 0 0 0-3-3Zm0 10a1.5 1.5 0 0 0-1 2.6V18a1 1 0 1 0 2 0v-1.4A1.5 1.5 0 0 0 12 14Z"/></svg>
-          El audio no sale de tu dispositivo
-        </li>
-        <li>
-          <svg viewBox="0 0 24 24"><path d="M7 7.5a4.5 4.5 0 1 0 0 9c1.9 0 3.2-1.2 5-3.3 1.8 2.1 3.1 3.3 5 3.3a4.5 4.5 0 1 0 0-9c-1.9 0-3.2 1.2-5 3.3-1.8-2.1-3.1-3.3-5-3.3Zm0 2c1 0 1.9.7 3.7 2.5C8.9 13.8 8 14.5 7 14.5a2.5 2.5 0 0 1 0-5Zm10 0a2.5 2.5 0 0 1 0 5c-1 0-1.9-.7-3.7-2.5 1.8-1.8 2.7-2.5 3.7-2.5Z"/></svg>
-          Sin límite de minutos
-        </li>
-        <li>
-          <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm4.2 6.3a1 1 0 0 0-1.4 0L10.5 12.6 9.2 11.3a1 1 0 1 0-1.4 1.4l2 2a1 1 0 0 0 1.4 0l5-5a1 1 0 0 0 0-1.4Z"/></svg>
-          Gratis y sin cuenta
-        </li>
-      </ul>
 
       <div class="error" id="error" hidden>
         <p id="error-text"></p>

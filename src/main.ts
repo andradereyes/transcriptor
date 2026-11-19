@@ -341,7 +341,7 @@ async function run() {
 
   try {
     await prepareModel(selected);
-    await transcribeRange(job.start, job.end, audio);
+    await transcribeRecovering(job.start, job.end, audio);
   } catch (err) {
     fail(err);
   } finally {
@@ -355,7 +355,7 @@ async function continueFrom() {
   if (running || stoppedAt == null || !worker) return;
   running = true;
   try {
-    await transcribeRange(stoppedAt, job.end, null);
+    await transcribeRecovering(stoppedAt, job.end, null);
   } catch (err) {
     fail(err);
   } finally {
@@ -401,6 +401,38 @@ async function prepareModel(model: ModelKey) {
   loadedModel = model;
 }
 
+/** Hasta dónde llegó lo transcrito en el intento actual (segundos). */
+let doneUpTo = 0;
+
+/**
+ * Transcribe y, si se acaba la memoria a mitad de camino (pasa en iPad y iPhone con audios
+ * largos), reinicia el modelo para liberarla y sigue desde donde quedó, sin perder el texto.
+ * Solo reintenta si el intento anterior avanzó algo.
+ */
+async function transcribeRecovering(from: number, to: number, audio: Float32Array | null) {
+  for (let restarts = 0; ; restarts++) {
+    doneUpTo = from;
+    try {
+      await transcribeRange(from, to, audio);
+      return;
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      const f = file;
+      if (!/memory|allocation|OOM/i.test(text) || doneUpTo < from + 1 || restarts >= 20 || !f) throw err;
+      console.warn('Sin memoria: se reinicia el modelo y sigue desde', doneUpTo, err);
+      from = doneUpTo;
+      worker?.terminate();
+      worker = null;
+      loadedModel = null;
+      audio = null;
+      setState('preparing');
+      setStage('Liberando memoria', `Se reinicia el modelo y sigue desde ${formatTime(from)}`, null);
+      audio = await decodeAudio(await readFile(f, () => {}));
+      await prepareModel(selected);
+    }
+  }
+}
+
 /** Transcribe de `from` a `to` (segundos). La onda se pinta a medida que avanza. */
 async function transcribeRange(from: number, to: number, audio: Float32Array | null) {
   setState('working');
@@ -441,12 +473,16 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
     if (msg.type === 'progress') {
       appendSegments(msg.segments);
       lastDone = msg.doneSeconds;
+      doneUpTo = msg.doneSeconds;
       totalWork = msg.totalWork;
       if (!ref && msg.doneWork > 0) ref = { t: performance.now(), work: msg.doneWork };
       showProgress(msg.doneSeconds, msg.doneWork);
       setPending(msg.doneSeconds < to && !stopping ? msg.doneSeconds : null, '');
     } else if (msg.type === 'live' && !paused && !stopping) {
       showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
+    } else if (msg.type === 'status' && msg.text === 'recovering') {
+      // Se acabó la memoria: el worker recarga el modelo y repite el tramo. No se pierde nada.
+      setStage('Liberando memoria', `Sigue desde ${formatTime(lastDone)} en un momento`, null);
     }
   });
   stopping = false;
@@ -1313,6 +1349,12 @@ function applyAppearance() {
   const theme = (localStorage.getItem('tema') as Theme) || 'auto';
   const accent = localStorage.getItem('acento') || ACCENTS[0].hex;
   document.documentElement.dataset.theme = theme;
+  const stored = localStorage.getItem('fondo');
+  const pattern = stored && ['dots', 'waves', 'bars', 'none'].includes(stored) ? stored : 'dots';
+  document.documentElement.dataset.pattern = pattern;
+  for (const b of document.querySelectorAll<HTMLElement>('#pattern-opts [data-pattern]')) {
+    b.classList.toggle('on', b.dataset.pattern === pattern);
+  }
   const root = document.documentElement.style;
   root.setProperty('--accent', accent);
   // Texto sobre el color: oscuro o blanco, el que se lea mejor.
@@ -1355,6 +1397,12 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-theme-opt]')) {
   b.addEventListener('click', () => {
     localStorage.setItem('tema', b.dataset.themeOpt!);
     transition(applyAppearance);
+  });
+}
+for (const b of document.querySelectorAll<HTMLElement>('#pattern-opts [data-pattern]')) {
+  b.addEventListener('click', () => {
+    localStorage.setItem('fondo', b.dataset.pattern!);
+    applyAppearance();
   });
 }
 darkQuery.addEventListener('change', applyAppearance);

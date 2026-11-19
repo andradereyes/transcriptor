@@ -121,8 +121,16 @@ button:focus-visible, .model:focus-visible, .pick:focus-within { outline: 2px so
 .stage-bg.on { opacity: 1; }
 .stage > :not(.stage-bg) { position: relative; z-index: 1; }
 .logo { width: 26px; height: 26px; flex: none; }
-.logo rect { fill: #22a355; } /* el logo es siempre verde, aunque cambie el acento */
-.logo g { stroke: #ffffff; }
+.logo rect { fill: var(--accent); }
+.logo g { stroke: var(--accent-ink); }
+/* El logo hace de ecualizador mientras la página trabaja. */
+.logo .eq { transform-box: fill-box; transform-origin: center; }
+body[data-state='opening'] .logo .eq,
+body[data-state='preparing'] .logo .eq,
+body[data-state='working']:not(.is-paused) .logo .eq { animation: eq .9s ease-in-out infinite alternate; }
+.logo .eq:nth-child(2) { animation-delay: -.3s !important; }
+.logo .eq:nth-child(3) { animation-delay: -.6s !important; }
+@keyframes eq { from { transform: scaleY(.45); } to { transform: scaleY(1.15); } }
 @media (min-width: 641px) {
   /* La sombra sin desenfoque de arriba tapa con el color de fondo el espacio sobre el
      panel, para que el texto no se vea pasar por ahí al hacer scroll. */
@@ -537,3 +545,55 @@ body[data-state='preparing'] .status-title::after { animation: none; }
 .set-switch input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
 
 .set-version { margin: 12px 0 0; font-size: 11.5px; color: var(--stage-muted); text-align: right; }
+
+/* ---------- Alrededor del panel ---------- */
+
+/* Resplandor del color de acento detrás del panel y una trama de puntos tenue. */
+.backdrop {
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(60% 50% at 50% 42%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ink) 14%, transparent) 1px, transparent 1.6px) 0 0 / 22px 22px;
+  -webkit-mask-image: radial-gradient(75% 70% at 50% 45%, #000 30%, transparent 85%);
+  mask-image: radial-gradient(75% 70% at 50% 45%, #000 30%, transparent 85%);
+  transition: opacity .6s;
+}
+body.has-text .backdrop { opacity: .45; }
+
+.topbar { display: flex; align-items: center; justify-content: flex-end; padding-top: 18px; padding-bottom: 0; }
+.how-btn { font: 600 14px var(--display); color: var(--muted); padding: 7px 12px; border-radius: 8px; }
+.how-btn:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
+
+.how {
+  border: none; border-radius: 16px; padding: 24px 26px; width: min(440px, calc(100vw - 32px));
+  background: var(--stage); color: var(--stage-ink); box-shadow: 0 24px 60px -20px rgb(0 0 0 / .5);
+}
+.how::backdrop { background: rgb(0 0 0 / .35); backdrop-filter: blur(2px); }
+.how[open] { animation: pop-in .2s ease; }
+.how h2 { margin: 0 0 14px; font: 700 20px var(--display); }
+.how ol { margin: 0 0 18px; padding: 0; list-style: none; counter-reset: paso; display: grid; gap: 14px; }
+.how li { counter-increment: paso; display: grid; grid-template-columns: 30px 1fr; gap: 2px 12px; font-size: 14.5px; color: var(--stage-muted); }
+.how li::before {
+  content: counter(paso); grid-row: span 2; width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center; font: 700 14px var(--display);
+  background: var(--accent); color: var(--accent-ink);
+}
+.how li strong { color: var(--stage-ink); font: 650 15px var(--display); }
+.how form { display: flex; justify-content: flex-end; }
+
+.perks {
+  list-style: none; margin: 18px 0 0; padding: 0;
+  display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 22px;
+  font-size: 13.5px; color: var(--muted);
+}
+.perks li { display: inline-flex; align-items: center; gap: 7px; }
+.perks svg { width: 17px; height: 17px; color: var(--accent); }
+body:not([data-state='empty']) .perks { display: none; }
+
+@media (max-width: 640px) {
+  .topbar { padding: 12px 16px 0; }
+  .perks { flex-direction: column; align-items: center; gap: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo .eq { animation: none !important; }
+}

@@ -1322,6 +1322,7 @@ function applyAppearance() {
   root.setProperty('--accent-ink', useDark ? dark : '#ffffff');
 
   stageBg.accent = accent;
+  setFavicon(accent, useDark ? dark : '#ffffff');
   stageBg.dark = theme === 'dark' || (theme === 'auto' && darkQuery.matches);
   stageBg.draw();
   // La onda lee sus colores de CSS: redibujarla.
@@ -1369,6 +1370,23 @@ document.addEventListener('pointerdown', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') toggleSettings(false);
+});
+
+/** El ícono de la pestaña también toma el color elegido. */
+function setFavicon(fill: string, ink: string) {
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${fill}"/>` +
+    `<g stroke="${ink}" stroke-width="2.4" stroke-linecap="round"><line x1="8" y1="13" x2="8" y2="19"/>` +
+    '<line x1="12.5" y1="9" x2="12.5" y2="23"/><line x1="17" y1="12" x2="17" y2="20"/>' +
+    '<line x1="21.5" y1="14.5" x2="24" y2="14.5"/><line x1="21.5" y1="18.5" x2="24" y2="18.5"/></g></svg>';
+  document.querySelector<HTMLLinkElement>('link[rel="icon"]')!.href = 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+
+/* ¿Cómo funciona? */
+const howDialog = $<HTMLDialogElement>('how');
+$('how-btn').addEventListener('click', () => howDialog.showModal());
+howDialog.addEventListener('click', (e) => {
+  if (e.target === howDialog) howDialog.close(); // clic fuera del recuadro
 });
 
 /* ---------- Formato ---------- */

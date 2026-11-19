@@ -414,7 +414,7 @@ body[data-state='preparing'] .status-title::after {
 @keyframes pulse { 50% { opacity: .45; } }
 
 .model-tag:empty { display: none; }
-.recent { margin: 22px auto 0; max-width: 560px; animation: rise-in .35s ease both; }
+.recent { margin: 22px auto 0; max-width: 560px; width: 100%; animation: rise-in .35s ease both; }
 body:not([data-state='empty']) .recent { display: none; }
 .recent h2 { margin: 0 4px 8px; font: 650 13px var(--display); color: var(--muted); }
 .recent ul { list-style: none; margin: 0; padding: 4px; border-radius: 14px; background: var(--sheet); box-shadow: 0 1px 0 var(--line); }
@@ -644,7 +644,20 @@ body.has-text .shapes { opacity: .45; }
 body.has-text .backdrop { opacity: .45; }
 
 /* «¿Cómo funciona?» va en la esquina de la página, no alineado con el panel. */
+.version-tag {
+  position: fixed; left: 10px; bottom: 8px; z-index: 4; margin: 0; pointer-events: none;
+  font: 500 11px var(--display); color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px; border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+}
 .topbar { position: fixed; top: 14px; right: 16px; z-index: 5; }
+/* En pantallas angostas el panel ocupa todo el ancho: el botón va arriba de la página
+   (se va con el scroll) y el panel empieza debajo, para que no se encimen. */
+@media (max-width: 1100px) {
+  .topbar { position: absolute; }
+  body.has-text .stage, body:not([data-state='empty']) .stage { margin-top: 40px; }
+}
 .how-btn { font: 600 14px var(--display); color: var(--muted); padding: 7px 12px; border-radius: 8px; }
 .how-btn:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
 

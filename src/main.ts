@@ -2237,6 +2237,7 @@ function formatBytes(b: number): string {
 
 // Versión publicada, para confirmar que el navegador cargó la página nueva.
 $('version').textContent = `Versión ${__BUILD__}`;
+$('version-tag').textContent = `Versión ${__BUILD__}`;
 
 applyAppearance();
 setState('empty');

@@ -1939,7 +1939,10 @@ function drawShapes() {
 
 type Theme = 'auto' | 'light' | 'dark';
 
-/** Colores para elegir. El primero es el de siempre. */
+/** Color por defecto: celeste. */
+const DEFAULT_ACCENT = '#1aa3e8';
+
+/** Colores para elegir. */
 const ACCENTS = [
   { name: 'Coral', hex: '#ff6b57' },
   { name: 'Naranja', hex: '#ff7a1a' },
@@ -1967,7 +1970,7 @@ function luminance(hex: string) {
 
 function applyAppearance() {
   const theme = (localStorage.getItem('tema') as Theme) || 'auto';
-  const accent = localStorage.getItem('acento') || ACCENTS[0].hex;
+  const accent = localStorage.getItem('acento') || DEFAULT_ACCENT;
   document.documentElement.dataset.theme = theme;
   const stored = localStorage.getItem('fondo');
   const pattern = stored && ['dots', 'shapes', 'none'].includes(stored) ? stored : 'shapes';

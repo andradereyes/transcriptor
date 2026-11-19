@@ -16,6 +16,9 @@ import { cleanSegments, findRepetition, tokensToSegments, type TokenInfo } from 
 import { MODELS, type FromWorker, type Segment, type ToWorker } from './types';
 
 env.allowLocalModels = false;
+// Sin aislamiento entre orígenes no hay hilos de todos modos; pedir uno solo evita que el
+// motor intente reservar memoria para varios (en iPhone/iPad eso puede fallar).
+if (!self.crossOriginIsolated && env.backends.onnx.wasm) env.backends.onnx.wasm.numThreads = 1;
 
 const post = (msg: FromWorker) => self.postMessage(msg);
 

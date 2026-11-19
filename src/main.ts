@@ -116,7 +116,8 @@ async function detectDevice() {
   // iPhone y iPad (el iPad se presenta como Mac, pero tiene pantalla táctil): Safari
   // le da poca memoria a cada pestaña, así que el modelo grande puede cerrarla.
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (ios) recommended = 'small';
+  // En iPhone/iPad sin aceleración todo corre en el procesador, con aún menos memoria: el más liviano.
+  if (ios) recommended = device === 'webgpu' ? 'small' : 'base';
   else if (device === 'webgpu' && fp16 && vendor !== 'intel' && memory >= 8) recommended = 'turbo';
   else if (device === 'webgpu' || memory >= 8) recommended = 'small';
   else recommended = 'base';
@@ -567,7 +568,23 @@ function explainError(err: unknown): string {
     return 'No se pudo abrir ese archivo. Prueba con un MP3 o WAV.';
   }
   if (/memory|allocation|out of memory|OOM/i.test(text)) {
-    return 'Se acabó la memoria. Prueba con un modelo más liviano o cierra otras pestañas.';
+    // «Memoria» se confunde con el espacio de almacenamiento: se aclara que no es eso.
+    const lighter = MODELS.findIndex((m) => m.key === selected) < MODELS.length - 1;
+    if (lighter) {
+      selected = MODELS[MODELS.findIndex((m) => m.key === selected) + 1].key;
+      localStorage.setItem('modelo', selected);
+      updateModels();
+      const name = MODELS.find((m) => m.key === selected)!.name;
+      return (
+        'Este modelo no cupo en la memoria de trabajo del dispositivo. No es falta de espacio de almacenamiento: ' +
+        `es la memoria que el navegador le da a la página mientras trabaja. Ya elegí el modelo ${name}, que usa ` +
+        'menos: toca «Transcribir» de nuevo. Ayuda cerrar otras pestañas y apps.'
+      );
+    }
+    return (
+      'Ni el modelo más liviano cupo en la memoria de trabajo de este dispositivo. No es falta de espacio de ' +
+      'almacenamiento. Cierra otras pestañas y apps y vuelve a intentarlo, o usa un computador.'
+    );
   }
   if (/fetch|network|Failed to load/i.test(text)) {
     return 'No se pudo descargar el modelo. Revisa la conexión.';

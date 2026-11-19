@@ -89,6 +89,8 @@ let duration = 0;
 let device: 'webgpu' | 'wasm' = 'wasm';
 let fp16 = false;
 let recommended: ModelKey = 'turbo';
+/** iPhone o iPad. */
+let ios = false;
 let selected: ModelKey = 'turbo';
 /** Tramos que se procesan a la vez. Está en prueba: solo con ?lote=N en la dirección. */
 let batch = 1;
@@ -115,7 +117,7 @@ async function detectDevice() {
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
   // iPhone y iPad (el iPad se presenta como Mac, pero tiene pantalla táctil): Safari
   // le da poca memoria a cada pestaña, así que el modelo grande puede cerrarla.
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   // En iPhone/iPad sin aceleración todo corre en el procesador, con aún menos memoria: el más liviano.
   if (ios) recommended = device === 'webgpu' ? 'small' : 'base';
   else if (device === 'webgpu' && fp16 && vendor !== 'intel' && memory >= 8) recommended = 'turbo';
@@ -378,7 +380,7 @@ async function prepareModel(model: ModelKey) {
   const step1 = cached ? 'Leyendo el modelo guardado' : 'Descargando el modelo';
   const where = device === 'webgpu' ? 'en la tarjeta gráfica' : 'en memoria';
   setStage('Preparando el modelo', `1 de 3 · ${step1}`, 0);
-  send({ type: 'load', model, device, fp16 });
+  send({ type: 'load', model, device, fp16, ios });
   let filesDone = false;
   await until('ready', (msg) => {
     if (msg.type === 'download' && !filesDone) {

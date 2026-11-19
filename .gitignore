@@ -2,3 +2,5 @@ node_modules
 dist
 .wrangler
 .DS_Store
+# Generado por scripts/patch-ort.mjs en cada build
+public/ort

@@ -147,6 +147,25 @@ async function load(msg: Extract<ToWorker, { type: 'load' }>) {
   const info = MODELS.find((m) => m.key === msg.model)!;
   const t0 = performance.now();
 
+  // En iPhone y iPad, el motor normal reserva 4 GB de memoria al arrancar y Safari no lo
+  // permite («Out of memory» antes de cargar el modelo). Se usa una copia con 1 GB
+  // (ver scripts/patch-ort.mjs). El binario grande (asyncify, para WebGPU) viene del CDN.
+  if (msg.ios) {
+    const onnx = env.backends.onnx as any;
+    const origin = self.location.origin;
+    const version = onnx.versions?.web;
+    onnx.wasm.wasmPaths =
+      msg.device === 'webgpu'
+        ? {
+            mjs: `${origin}/ort/ort-wasm-simd-threaded.asyncify.ios.mjs`,
+            wasm: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${version}/dist/ort-wasm-simd-threaded.asyncify.wasm`,
+          }
+        : {
+            mjs: `${origin}/ort/ort-wasm-simd-threaded.ios.mjs`,
+            wasm: `${origin}/ort/ort-wasm-simd-threaded.wasm`,
+          };
+  }
+
   // En WebGPU: encoder en fp16 si la tarjeta lo permite, decoder cuantizado a 4 bits.
   // En CPU (wasm): todo cuantizado a 8 bits.
   const dtype =

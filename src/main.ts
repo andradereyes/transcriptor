@@ -113,7 +113,11 @@ async function detectDevice() {
     /* sin WebGPU */
   }
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
-  if (device === 'webgpu' && fp16 && vendor !== 'intel' && memory >= 8) recommended = 'turbo';
+  // iPhone y iPad (el iPad se presenta como Mac, pero tiene pantalla táctil): Safari
+  // le da poca memoria a cada pestaña, así que el modelo grande puede cerrarla.
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (ios) recommended = 'small';
+  else if (device === 'webgpu' && fp16 && vendor !== 'intel' && memory >= 8) recommended = 'turbo';
   else if (device === 'webgpu' || memory >= 8) recommended = 'small';
   else recommended = 'base';
 
@@ -243,6 +247,7 @@ async function setFile(f: File | undefined) {
     wave.set(computePeaks(audio), duration);
     audioEl.src = wavUrl;
     selection = null;
+    rangeMode = 'all';
     renderRange();
     setState('ready');
     startBtn.disabled = false;
@@ -654,7 +659,10 @@ wave.onSeek = (t) => playFrom(t);
 
 const fromInput = $<HTMLInputElement>('range-from');
 const toInput = $<HTMLInputElement>('range-to');
-const rangeAll = $<HTMLButtonElement>('range-all');
+const rangeFields = $<HTMLElement>('range-fields');
+const rangeHint = $<HTMLElement>('range-hint');
+/** «Todo el audio» o «Solo una parte». Con una parte se muestran los campos y los tiradores. */
+let rangeMode: 'all' | 'part' = 'all';
 
 /** Lee un tiempo escrito: «4:30», «1:02:15», «4.30» o solo minutos («4»). */
 function parseTime(text: string): number | null {
@@ -666,24 +674,47 @@ function parseTime(text: string): number | null {
   return parts.reduce((acc, n) => acc * 60 + n, 0);
 }
 
-/** Muestra el tramo elegido en los campos Desde / Hasta y en la onda. */
+/** Muestra el tramo elegido en el selector, los campos Desde / Hasta y la onda. */
 function renderRange() {
+  rangeMode = selection ? 'part' : rangeMode;
+  for (const b of document.querySelectorAll<HTMLElement>('[data-range]')) {
+    b.classList.toggle('on', b.dataset.range === rangeMode);
+  }
+  rangeFields.hidden = rangeMode !== 'part';
   fromInput.value = selection ? formatTime(selection.start) : '';
   toInput.value = selection ? formatTime(selection.end) : '';
   toInput.placeholder = formatTime(duration);
   fromInput.classList.remove('bad');
   toInput.classList.remove('bad');
-  rangeAll.hidden = !selection;
+  rangeHint.textContent =
+    rangeMode === 'part'
+      ? 'Arrastra los tiradores de la onda o escribe los minutos. «Marcar» pone el momento que está sonando.'
+      : 'Toca la onda para escuchar.';
   wave.setSelection(selection);
 }
 
-/** Aplica un nuevo inicio o fin. Si deja el tramo entero, se vuelve a «todo el audio». */
+/** Aplica un nuevo inicio o fin del tramo. */
 function setRange(start: number, end: number) {
   start = Math.max(0, Math.min(duration, start));
   end = Math.max(0, Math.min(duration, end));
   if (end < start) [start, end] = [end, start];
-  selection = end - start < 1 || (start < 0.5 && end > duration - 0.5) ? null : { start, end };
+  if (end - start < 1) end = Math.min(duration, start + 1);
+  selection = { start, end };
   renderRange();
+}
+
+for (const b of document.querySelectorAll<HTMLElement>('[data-range]')) {
+  b.addEventListener('click', () => {
+    if (b.dataset.range === 'all') {
+      rangeMode = 'all';
+      selection = null;
+      renderRange();
+    } else if (!selection) {
+      // Un tramo inicial al centro, con los tiradores a la vista para ajustarlo.
+      rangeMode = 'part';
+      setRange(duration * 0.25, duration * 0.75);
+    }
+  });
 }
 
 function commitInput(input: HTMLInputElement, which: 'start' | 'end') {
@@ -705,12 +736,15 @@ for (const [input, which] of [[fromInput, 'start'], [toInput, 'end']] as const) 
 }
 $('here-from').addEventListener('click', () => setRange(audioEl.currentTime, selection?.end ?? duration));
 $('here-to').addEventListener('click', () => setRange(selection?.start ?? 0, audioEl.currentTime));
-rangeAll.addEventListener('click', () => {
-  selection = null;
-  renderRange();
-});
 wave.onSelect = (s) => {
+  // Un arrastre demasiado corto no borra el tramo que ya estaba elegido.
+  if (!s && rangeMode === 'part' && selection) {
+    wave.setSelection(selection);
+    return;
+  }
+  // Arrastrar sobre la onda también elige un tramo.
   selection = s;
+  if (s) rangeMode = 'part';
   renderRange();
 };
 
@@ -749,6 +783,7 @@ function resetText() {
   transcriptEl.innerHTML = '';
   statsEl.textContent = '';
   setHasText(false);
+  updateReview();
 }
 
 /** Con texto, el panel sube desde el centro de la pantalla a la parte de arriba. */

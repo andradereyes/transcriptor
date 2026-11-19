@@ -57,7 +57,7 @@
         <div class="wave-box" id="drop">
           <canvas id="wave"></canvas>
           <label class="pick">
-            <input type="file" id="file" accept="audio/*,video/*" />
+            <input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.oga,.opus,.flac,.webm,.amr,.caf,.qta,.mov,.mp4,.m4v,.3gp" />
             <span class="pick-inner">
             <span class="pick-button">
               <svg viewBox="0 0 24 24"><path d="M12 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-1.4 1.4L13 6.4V15a1 1 0 1 1-2 0V6.4L8.7 8.7a1 1 0 0 1-1.4-1.4l4-4A1 1 0 0 1 12 3ZM5 14a1 1 0 0 1 1 1v3h12v-3a1 1 0 1 1 2 0v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a1 1 0 0 1 1-1Z"/></svg>
@@ -87,6 +87,12 @@
             <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>
             <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></svg>
           </button>
+          <div class="seg-control range-mode" role="radiogroup" aria-label="Qué transcribir">
+            <button data-range="all">Todo el audio</button>
+            <button data-range="part">Solo una parte</button>
+          </div>
+        </div>
+        <div class="range-fields only-ready" id="range-fields" hidden>
           <span class="range-field">
             <label for="range-from">Desde</label>
             <input id="range-from" inputmode="decimal" autocomplete="off" placeholder="0:00" />
@@ -97,9 +103,8 @@
             <input id="range-to" inputmode="decimal" autocomplete="off" />
             <button class="here" id="here-to" title="Poner como fin el momento que está sonando"><svg viewBox="0 0 24 24"><path d="M11 3h2v3.3a3 3 0 1 1-2 0V3Zm0 11h2v7h-2v-7Z"/></svg>Marcar</button>
           </span>
-          <button class="range-all" id="range-all" hidden>Todo el audio</button>
         </div>
-        <p class="range-hint only-ready" id="range-hint">Toca la onda para escuchar · arrastra para elegir un tramo · «Marcar» usa el momento que está sonando</p>
+        <p class="range-hint only-ready" id="range-hint"></p>
         <div class="stage-bottom only-ready">
           <div class="models" id="models" role="radiogroup" aria-label="Modelo"></div>
           <button class="go" id="start" disabled>
@@ -145,8 +150,10 @@
           </div>
 
           <div class="review">
-            <span class="review-count" id="review-count"></span>
-            <button class="chip-btn" id="review" hidden>Revisar</button>
+            <span class="review-main">
+              <span class="review-count" id="review-count"></span>
+              <button class="chip-btn" id="review" hidden>Revisar</button>
+            </span>
             <span class="sens" role="radiogroup" aria-label="Cuántas palabras marcar" title="Cuántas palabras marcar como dudosas">
               <button data-threshold="0.25">Pocas</button>
               <button data-threshold="0.5">Normal</button>
@@ -155,6 +162,7 @@
           </div>
 
           <span class="spacer"></span>
+          <span class="tools">
           <button class="tool" id="copy" title="Copiar texto">
             <svg viewBox="0 0 24 24"><path d="M9 3h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v11h9V5H9ZM4 8a1 1 0 0 1 1 1v10a1 1 0 0 0 1 1h9a1 1 0 1 1 0 2H6a3 3 0 0 1-3-3V9a1 1 0 0 1 1-1Z"/></svg>
             <span>Copiar</span>
@@ -167,6 +175,7 @@
             <svg viewBox="0 0 24 24"><path d="M12 4a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5a1 1 0 0 1 1-1Z"/></svg>
             <span>Otro</span>
           </button>
+          </span>
         </div>
       </section>
 

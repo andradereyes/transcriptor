@@ -373,12 +373,22 @@ export class Waveform {
 
     const toX = (sec: number) => ((sec - start) / span) * w;
 
-    // Bordes del tramo elegido: líneas finas, más visibles al pasar el mouse para arrastrarlas.
+    // Bordes del tramo elegido, con un tirador redondo para arrastrarlos.
     if (sel) {
-      ctx.fillStyle = selected;
-      ctx.globalAlpha = 0.55;
-      for (const s of [sel.start, sel.end]) ctx.fillRect(Math.round(toX(s)) - 1, 0, 2, waveH);
-      ctx.globalAlpha = 1;
+      for (const s of [sel.start, sel.end]) {
+        const x = Math.round(toX(s));
+        ctx.fillStyle = selected;
+        ctx.globalAlpha = 0.6;
+        ctx.fillRect(x - 1, 0, 2, waveH);
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(x, mid, 8, 0, Math.PI * 2);
+        ctx.fillStyle = selected;
+        ctx.fill();
+        ctx.fillStyle = this.color('--stage');
+        ctx.fillRect(x - 2.5, mid - 3.5, 1.5, 7);
+        ctx.fillRect(x + 1, mid - 3.5, 1.5, 7);
+      }
     }
 
     // Franja de palabras dudosas: una rayita por palabra.
@@ -426,7 +436,8 @@ export class Waveform {
     if (!this.selection) return null;
     const r = this.canvas.getBoundingClientRect();
     const px = (sec: number) => r.left + ((sec - this.view.start) / this.span) * r.width;
-    const tolerance = 10;
+    // Con el dedo hace falta más margen que con el mouse.
+    const tolerance = matchMedia('(pointer: coarse)').matches ? 22 : 12;
     if (Math.abs(clientX - px(this.selection.start)) <= tolerance) return 'start';
     if (Math.abs(clientX - px(this.selection.end)) <= tolerance) return 'end';
     return null;

@@ -2,6 +2,7 @@ import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/figtree';
 import './style.css';
 import { decodeAudio, readFile, toWav } from './audio';
+import { toDocx, toSrt } from './export';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
 import { StageBackground } from './bg';
 import { Waveform, computePeaks } from './wave';
@@ -834,7 +835,6 @@ function resetText() {
   currentPara = null;
   nowEl = null;
   pendingEl = null;
-  rules.length = 0;
   transcriptEl.innerHTML = '';
   statsEl.textContent = '';
   setHasText(false);
@@ -1056,10 +1056,71 @@ const others = (r: HTMLElement[]) =>
   );
 
 /**
- * Correcciones que el usuario pidió aplicar en todas partes. Se aplican también al
- * texto que siga llegando mientras se transcribe.
+ * Correcciones que el usuario pidió recordar («Lolla palooza» → «Lollapalooza»). Se
+ * aplican al texto que siga llegando y a los próximos audios: quedan guardadas en
+ * este navegador.
  */
-const rules: { from: string[]; to: string }[] = [];
+type Rule = { from: string[]; to: string };
+const rules: Rule[] = loadRules();
+
+function loadRules(): Rule[] {
+  try {
+    const list = JSON.parse(localStorage.getItem('vocabulario') ?? '[]');
+    return Array.isArray(list) ? list.filter((r) => Array.isArray(r?.from) && typeof r?.to === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function addRule(from: string[], to: string) {
+  const key = from.map(norm).join(' ');
+  if (!key || key === norm(to)) return;
+  const i = rules.findIndex((r) => r.from.map(norm).join(' ') === key);
+  if (i >= 0) rules.splice(i, 1);
+  rules.push({ from: from.map((w) => w.replace(/^[¿¡«("']+|[.,;:!?…»)"']+$/g, '')), to });
+  saveRules();
+}
+
+function saveRules() {
+  localStorage.setItem('vocabulario', JSON.stringify(rules));
+  renderVocab();
+}
+
+/** La lista de correcciones guardadas, en Ajustes. */
+function renderVocab() {
+  const box = $('vocab');
+  box.innerHTML = '';
+  if (!rules.length) {
+    const p = document.createElement('p');
+    p.className = 'vocab-empty';
+    p.textContent = 'Al corregir una palabra, marca «Recordar» y se corregirá sola en los próximos audios.';
+    box.append(p);
+    return;
+  }
+  for (const rule of [...rules].reverse()) {
+    const row = document.createElement('div');
+    row.className = 'vocab-item';
+    const from = document.createElement('span');
+    from.className = 'from';
+    from.textContent = rule.from.join(' ');
+    const arrow = document.createElement('span');
+    arrow.className = 'arrow';
+    arrow.textContent = '→';
+    const to = document.createElement('span');
+    to.className = 'to';
+    to.textContent = rule.to || '(borrar)';
+    const del = document.createElement('button');
+    del.title = 'Olvidar esta corrección';
+    del.setAttribute('aria-label', 'Olvidar esta corrección');
+    del.textContent = '✕';
+    del.addEventListener('click', () => {
+      rules.splice(rules.indexOf(rule), 1);
+      saveRules();
+    });
+    row.append(from, arrow, to, del);
+    box.append(row);
+  }
+}
 
 function openEditor(r: HTMLElement[], review: boolean) {
   for (const w of range) w.classList.remove('focus');
@@ -1107,11 +1168,11 @@ function updatePop() {
   const changed = popInput.value.trim() !== rangeText(range).trim();
   popOk.textContent = changed ? 'Guardar' : 'Está bien';
   const count = others(range).length;
-  popAllWrap.hidden = !changed || (count === 0 && !running);
+  popAllWrap.hidden = !changed;
   popAllText.textContent =
     count === 0
-      ? 'También en lo que falta transcribir'
-      : (count === 1 ? 'También la otra' : `También las otras ${count}`) + (running ? ' y las que aparezcan' : '');
+      ? 'Recordar para los próximos audios'
+      : (count === 1 ? 'Cambiar también la otra' : `Cambiar también las otras ${count}`) + ' y recordar';
   const n = doubts().length;
   popHint.textContent = reviewing
     ? `Enter: guardar y seguir · Tab: saltar · Esc: cerrar · quedan ${n}`
@@ -1167,7 +1228,7 @@ function confirmWord() {
     if (popAll.checked) {
       const core = value.replace(/^[¿¡«("']+|[.,;:!?…»)"']+$/g, '');
       for (const match of others(range)) replaceRange(match, core, true);
-      rules.push({ from: range.map((w) => w.textContent ?? ''), to: core });
+      addRule(range.map((w) => w.textContent ?? ''), core);
     }
     after = value === '' ? ((range[0].previousElementSibling as HTMLElement) ?? null) : range[0];
     replaceRange(range, value, false);
@@ -1248,15 +1309,53 @@ $('copy').addEventListener('click', async (e) => {
   setTimeout(() => btn.classList.remove('flash'), 1500);
 });
 
-$('download').addEventListener('click', () => {
-  const blob = new Blob([plainText(true) + '\n'], { type: 'text/plain;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = (file?.name.replace(/\.[^.]+$/, '') ?? 'transcripcion') + '.txt';
-  a.click();
-  URL.revokeObjectURL(a.href);
-  exported = true;
+const dlBtn = $<HTMLButtonElement>('download');
+const dlMenu = $<HTMLElement>('dl-menu');
+const dlTimes = $<HTMLInputElement>('dl-times');
+dlTimes.checked = localStorage.getItem('minutos') !== 'no';
+dlTimes.addEventListener('change', () => localStorage.setItem('minutos', dlTimes.checked ? 'si' : 'no'));
+
+function toggleDownload(open = dlMenu.hidden) {
+  dlMenu.hidden = !open;
+  dlBtn.setAttribute('aria-expanded', String(open));
+}
+dlBtn.addEventListener('click', () => toggleDownload());
+document.addEventListener('pointerdown', (e) => {
+  const t = e.target as Node;
+  if (!dlMenu.hidden && !dlMenu.contains(t) && !dlBtn.contains(t)) toggleDownload(false);
 });
+
+/** Los párrafos tal como se ven, con las correcciones. */
+function paragraphs() {
+  return [...transcriptEl.querySelectorAll<HTMLElement>('.para')].map((p) => ({
+    start: Number(p.querySelector<HTMLElement>('.ts')!.dataset.start),
+    text: p.querySelector('p')!.textContent!.trim(),
+  }));
+}
+
+for (const b of dlMenu.querySelectorAll<HTMLElement>('[data-format]')) {
+  b.addEventListener('click', () => {
+    const name = file?.name.replace(/\.[^.]+$/, '') ?? 'transcripcion';
+    const format = b.dataset.format!;
+    let blob: Blob;
+    if (format === 'docx') blob = toDocx(name, paragraphs(), dlTimes.checked);
+    else if (format === 'srt') {
+      const cues = segViews
+        .filter((v) => v.el.isConnected)
+        .map((v) => ({ start: v.seg.start, end: v.seg.end, text: (v.el.textContent ?? '').trim() }));
+      blob = new Blob([toSrt(cues)], { type: 'application/x-subrip;charset=utf-8' });
+    } else blob = new Blob([plainText(dlTimes.checked) + '\n'], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${name}.${format}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    exported = true;
+    toggleDownload(false);
+    dlBtn.classList.add('flash');
+    setTimeout(() => dlBtn.classList.remove('flash'), 1500);
+  });
+}
 
 /* ---------- Aviso al terminar ---------- */
 
@@ -1406,6 +1505,8 @@ for (const b of document.querySelectorAll<HTMLElement>('#pattern-opts [data-patt
   });
 }
 darkQuery.addEventListener('change', applyAppearance);
+
+renderVocab();
 
 function toggleSettings(open = settingsBox.hidden) {
   settingsBox.hidden = !open;

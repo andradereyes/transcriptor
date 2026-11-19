@@ -55,7 +55,7 @@
             </button>
           </span>
           <span class="clock" id="clock"></span>
-          <button class="settings-btn" id="settings-btn" title="Apariencia" aria-label="Apariencia" aria-expanded="false">
+          <button class="settings-btn" id="settings-btn" title="Ajustes" aria-label="Ajustes" aria-expanded="false">
             <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3a2 2 0 0 1 1.5-3.3H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3Zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg>
           </button>
           <div class="settings" id="settings" hidden>
@@ -74,6 +74,8 @@
               <button data-pattern="bars">Barras</button>
               <button data-pattern="none">Liso</button>
             </div>
+            <p class="set-label">Correcciones guardadas</p>
+            <div class="vocab" id="vocab"></div>
             <label class="set-switch">
               <span>Sonido al terminar</span>
               <input type="checkbox" id="sound-on" />
@@ -195,10 +197,18 @@
             <svg viewBox="0 0 24 24"><path d="M9 3h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v11h9V5H9ZM4 8a1 1 0 0 1 1 1v10a1 1 0 0 0 1 1h9a1 1 0 1 1 0 2H6a3 3 0 0 1-3-3V9a1 1 0 0 1 1-1Z"/></svg>
             <span>Copiar</span>
           </button>
-          <button class="tool" id="download" title="Descargar .txt">
+          <span class="dl-wrap">
+          <button class="tool" id="download" title="Descargar" aria-haspopup="menu" aria-expanded="false">
             <svg viewBox="0 0 24 24"><path d="M12 3a1 1 0 0 1 1 1v8.6l2.3-2.3a1 1 0 1 1 1.4 1.4l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 0 1 1.4-1.4l2.3 2.3V4a1 1 0 0 1 1-1ZM5 17a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v1a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1a1 1 0 0 1 1-1Z"/></svg>
-            <span>.txt</span>
+            <span>Descargado</span>
           </button>
+          <div class="dl-menu" id="dl-menu" role="menu" hidden>
+            <button role="menuitem" data-format="docx">Word <small>.docx</small></button>
+            <button role="menuitem" data-format="txt">Texto <small>.txt</small></button>
+            <button role="menuitem" data-format="srt">Subtítulos <small>.srt</small></button>
+            <label class="dl-times"><input type="checkbox" id="dl-times" checked /> Con minutos</label>
+          </div>
+          </span>
           <button class="tool only-done-inline" id="new" title="Transcribir otro audio">
             <svg viewBox="0 0 24 24"><path d="M12 4a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5a1 1 0 0 1 1-1Z"/></svg>
             <span>Otro</span>

@@ -12,10 +12,11 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 - **Muestra la forma de onda del audio.** Antes de transcribir se puede escuchar y elegir un tramo: arrastrando sobre la onda, escribiendo el minuto en «Desde» y «Hasta» o con «Marcar», que usa el momento que está sonando.
 - **El texto aparece mientras avanza.** Se puede pausar, detener y seguir después desde donde quedó.
 - **Marca las palabras dudosas**, las que el modelo no está seguro de haber oído bien, para revisar solo esas. Se elige cuántas marcar: pocas, normal o muchas. También aparecen como rayitas bajo la onda.
-- **Permite corregir en la página.** Al tocar una palabra suena ese momento y se puede corregir. «Revisar» recorre las dudosas una por una. Se pueden unir palabras («Lolla palooza» → «Lollapalooza») y aplicar una corrección a todas las veces que aparece, incluidas las que lleguen después.
+- **Permite corregir en la página.** Al tocar una palabra suena ese momento y se puede corregir. «Revisar» recorre las dudosas una por una. Se pueden unir palabras («Lolla palooza» → «Lollapalooza») y aplicar una corrección a todas las veces que aparece.
+- **Recuerda las correcciones.** Las que se marcan con «recordar» se aplican solas en lo que siga llegando y en los próximos audios. Quedan guardadas en el navegador y se pueden borrar en Ajustes.
 - **Funciona como reproductor:** play, ±10 s, velocidad, zoom en la onda (botones, pellizco o Ctrl + rueda; Shift + rueda o arrastrar para moverse) y resaltado de la frase que suena.
 - **Avisa al terminar** con un sonido corto, que se puede apagar.
-- **Exporta:** copia el texto o lo descarga como `.txt` con marcas de tiempo.
+- **Exporta:** copia el texto o lo descarga en Word (`.docx`), texto (`.txt`) o subtítulos (`.srt`), con o sin minutos.
 - **Apariencia:** tema automático, claro u oscuro, ocho colores de acento y fondo de puntos, ondas, barras o liso.
 
 ## Modelos
@@ -43,7 +44,7 @@ Como referencia, en un notebook con gráfica integrada Intel y 8 GB de RAM, el m
 - Chrome o Edge reciente. Sin WebGPU funciona, pero muy lento.
 - En iPad y iPhone la página tiene poca memoria. Si se acaba a mitad de camino, el modelo se recarga solo y sigue desde donde quedó, sin perder el texto.
 - Un audio de una hora ocupa varios cientos de MB de memoria mientras se transcribe. En equipos con 8 GB de RAM puede fallar si hay muchas otras cosas abiertas.
-- Las correcciones se pierden al cerrar la pestaña. Guardarlas como vocabulario que se aplique en la próxima transcripción es lo que sigue.
+- Las correcciones recordadas se aplican después de transcribir; no le enseñan nada al modelo.
 - Los tiempos son por frase, no por palabra, así que el resaltado puede adelantarse o atrasarse un poco dentro de una frase.
 
 ## En prueba
@@ -67,6 +68,7 @@ Archivos principales:
 - `src/tokens.ts`: de tokens a palabras con su confianza y detección de repeticiones.
 - `src/wave.ts`: la forma de onda (progreso, reproductor, zoom y elección de tramo).
 - `src/bg.ts`: el fondo animado del panel.
+- `src/export.ts`: Word y subtítulos.
 
 ## Créditos
 

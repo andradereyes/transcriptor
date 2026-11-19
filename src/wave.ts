@@ -371,8 +371,10 @@ export class Waveform {
       const bh = Math.max(1.5, Math.min(1, v) * (mid - 2));
       const mid0 = (t0 + t1) / 2;
       let fill = idle;
-      if (mid0 >= this.done.from && mid0 < this.done.to) fill = doneColor;
-      if (this.mode === 'select' && this.transcribed?.some((r) => mid0 >= r.from && mid0 < r.to)) fill = doneColor;
+      // Al elegir el tramo, el color marca solo lo ya transcrito (no lo escuchado antes).
+      if (this.mode === 'select') {
+        if (this.transcribed?.some((r) => mid0 >= r.from && mid0 < r.to)) fill = doneColor;
+      } else if (mid0 >= this.done.from && mid0 < this.done.to) fill = doneColor;
       // Fuera de lo que se va a transcribir (el tramo elegido) o de lo que ya se transcribió,
       // la onda queda tenue. Es el mismo aspecto antes, durante y después de transcribir.
       const cov = this.mode === 'select' ? (sel ? [{ from: sel.start, to: sel.end }] : null) : this.coverage;

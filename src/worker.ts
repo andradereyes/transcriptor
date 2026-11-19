@@ -11,7 +11,7 @@ import {
   Tensor,
   type Processor,
 } from '@huggingface/transformers';
-import { SAMPLE_RATE, hasSpeech, splitAtPauses, type Chunk } from './audio';
+import { SAMPLE_RATE, hasSpeech, splitAtPauses, toFloat, type Chunk, type Pcm } from './audio';
 import { cleanSegments, findRepetition, tokensToSegments, type TokenInfo } from './tokens';
 import { MODELS, type FromWorker, type Segment, type ToWorker } from './types';
 
@@ -420,7 +420,7 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
 }
 
 /** Audio completo del archivo actual. Se guarda para poder seguir después de detener. */
-let fullAudio: Float32Array | null = null;
+let fullAudio: Pcm | null = null;
 let paused = false;
 let stopRequested = false;
 let wake: (() => void) | null = null;
@@ -432,7 +432,7 @@ async function checkpoint(): Promise<boolean> {
   return stopRequested;
 }
 
-async function transcribe(input: Float32Array | null, batch: number, rangeStart: number, rangeEnd: number) {
+async function transcribe(input: Pcm | null, batch: number, rangeStart: number, rangeEnd: number) {
   const t0 = performance.now();
   timings = [];
   paused = false;
@@ -454,7 +454,7 @@ async function transcribe(input: Float32Array | null, batch: number, rangeStart:
   totalWorkAll = totalWork;
   workUntil = (t) => voiced.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, t) - a), 0);
 
-  const piece = (c: { start: number; end: number }) => audio.subarray(c.start, c.end);
+  const piece = (c: { start: number; end: number }) => toFloat(audio.subarray(c.start, c.end));
   const needsModel = (c: Chunk) => !c.silent && c.end - c.start >= SAMPLE_RATE / 2;
 
   /**

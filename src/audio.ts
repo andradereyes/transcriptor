@@ -50,14 +50,42 @@ const FRAME = 320; // 20 ms
 const MAX_CHUNK_S = 29.5; // Whisper procesa 30 s; dejamos un margen.
 const MIN_CUT_S = 18; // Desde aquí buscamos una pausa para cortar.
 
+/** Audio en muestras de 16 bits: la mitad de memoria que en Float32 (ver toPcm). */
+export type Pcm = Int16Array<ArrayBuffer>;
+
+/**
+ * Pasa el audio decodificado a 16 bits. Se guarda así mientras se transcribe: un audio
+ * de una hora ocupa 115 MB en vez de 230 MB, lo que importa en iPad y celulares. Para
+ * Whisper la diferencia de calidad no se nota.
+ */
+export function toPcm(audio: Float32Array): Pcm {
+  const pcm = new Int16Array(audio.length);
+  for (let i = 0; i < audio.length; i++) {
+    const s = Math.max(-1, Math.min(1, audio[i]));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return pcm;
+}
+
+/** Un pedazo del audio en Float32, que es lo que recibe el modelo. */
+export function toFloat(pcm: Pcm): Float32Array {
+  const out = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768;
+  return out;
+}
+
 /** Energía en decibeles de cada cuadro de 20 ms. */
-function frameEnergies(audio: Float32Array): Float32Array {
+function frameEnergies(audio: Float32Array | Pcm): Float32Array {
+  const scale = audio instanceof Int16Array ? 1 / 32768 : 1;
   const n = Math.floor(audio.length / FRAME);
   const db = new Float32Array(n);
   for (let f = 0; f < n; f++) {
     let sum = 0;
     const o = f * FRAME;
-    for (let i = 0; i < FRAME; i++) sum += audio[o + i] * audio[o + i];
+    for (let i = 0; i < FRAME; i++) {
+      const v = audio[o + i] * scale;
+      sum += v * v;
+    }
     db[f] = 10 * Math.log10(sum / FRAME + 1e-10);
   }
   return db;
@@ -73,7 +101,7 @@ function percentile(values: Float32Array, q: number): number {
  * silencioso entre los 18 y los 29,5 s del tramo, así no quedan palabras partidas
  * y no hace falta solapar tramos.
  */
-export function splitAtPauses(audio: Float32Array): { chunks: Chunk[]; speechLevel: number } {
+export function splitAtPauses(audio: Float32Array | Pcm): { chunks: Chunk[]; speechLevel: number } {
   const db = frameEnergies(audio);
   const total = audio.length;
   if (db.length === 0) return { chunks: [], speechLevel: 0 };
@@ -126,7 +154,7 @@ export function splitAtPauses(audio: Float32Array): { chunks: Chunk[]; speechLev
 }
 
 /** Indica si un fragmento tiene voz, con el nivel calculado por splitAtPauses. */
-export function hasSpeech(audio: Float32Array, speechLevel: number): boolean {
+export function hasSpeech(audio: Float32Array | Pcm, speechLevel: number): boolean {
   const db = frameEnergies(audio);
   let loud = 0;
   for (const v of db) if (v > speechLevel) loud++;
@@ -141,10 +169,10 @@ export function hasSpeech(audio: Float32Array, speechLevel: number): boolean {
  * segundos corrido respecto del texto. En un WAV cada instante está en una posición
  * exacta del archivo. Ocupa unos 115 MB por hora de audio.
  */
-export function toWav(audio: Float32Array, sampleRate = SAMPLE_RATE): Blob {
+export function toWav(pcm: Pcm, sampleRate = SAMPLE_RATE): Blob {
   const header = new ArrayBuffer(44);
   const v = new DataView(header);
-  const bytes = audio.length * 2;
+  const bytes = pcm.length * 2;
   const text = (o: number, s: string) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
   text(0, 'RIFF');
   v.setUint32(4, 36 + bytes, true);
@@ -159,10 +187,5 @@ export function toWav(audio: Float32Array, sampleRate = SAMPLE_RATE): Blob {
   v.setUint16(34, 16, true);
   text(36, 'data');
   v.setUint32(40, bytes, true);
-  const pcm = new Int16Array(audio.length);
-  for (let i = 0; i < audio.length; i++) {
-    const s = Math.max(-1, Math.min(1, audio[i]));
-    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-  }
   return new Blob([header, pcm], { type: 'audio/wav' });
 }

@@ -17,7 +17,7 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 - **Funciona como reproductor:** play, ±10 s, velocidad, zoom en la onda (botones, pellizco o Ctrl + rueda; Shift + rueda o arrastrar para moverse) y resaltado de la frase que suena.
 - **Avisa al terminar** con un sonido corto, que se puede apagar.
 - **Otra parte del mismo audio:** al terminar se puede transcribir lo que falta (todo o un tramo). Lo ya transcrito se ve en color en la onda y se salta; el texto nuevo queda en su lugar según el minuto.
-- **Historial:** las últimas 30 transcripciones quedan guardadas en el navegador, con sus correcciones (el audio no se guarda: para escuchar, se vuelve a abrir).
+- **Historial:** las últimas 30 transcripciones quedan guardadas en el navegador, con sus correcciones. El archivo de audio original también se guarda para las 8 más recientes (hasta 1,5 GB en total), así se pueden escuchar al abrirlas; en las más antiguas se puede volver a elegir el archivo.
 - **Botón atrás:** cierra lo que esté abierto, pide confirmación antes de detener y vuelve al inicio, en vez de salir de la página.
 - **Exporta:** copia el texto o lo descarga en Word (`.docx`), texto (`.txt`) o subtítulos (`.srt`), con o sin minutos.
 - **Apariencia:** tema automático, claro u oscuro, ocho colores de acento (celeste por defecto), fondo de figuras sueltas que flotan (por defecto), puntos o liso, y texto normal o grande.
@@ -47,7 +47,8 @@ Como referencia, en un notebook con gráfica integrada Intel y 8 GB de RAM, el m
 ## Requisitos y límites
 
 - Chrome o Edge reciente. Sin WebGPU funciona, pero muy lento.
-- En iPad y iPhone la página tiene poca memoria. Si se acaba a mitad de camino, el modelo se recarga solo y sigue desde donde quedó, sin perder el texto.
+- En iPad y iPhone la página tiene poca memoria. Para gastar menos: el audio se guarda en 16 bits mientras se transcribe (115 MB por hora en vez de 230), se reproduce el archivo original en vez de una copia en WAV y el modelo usa un solo hilo.
+- **Resguardos:** si se acaba la memoria, el sistema cierra el proceso del modelo o este deja de responder por más de 2,5 minutos, se reinicia y sigue desde donde quedó, sin perder el texto. Mientras transcribe, la pantalla no se apaga (si el navegador lo permite), porque con la pantalla bloqueada el navegador congela la pestaña. Ante cualquier error, lo transcrito se guarda en el historial antes de mostrar el aviso.
 - Un audio de una hora ocupa varios cientos de MB de memoria mientras se transcribe. En equipos con 8 GB de RAM puede fallar si hay muchas otras cosas abiertas.
 - Las correcciones recordadas se aplican después de transcribir; no le enseñan nada al modelo.
 - Los tiempos son por frase, no por palabra, así que el resaltado puede adelantarse o atrasarse un poco dentro de una frase.

@@ -39,7 +39,8 @@ export type ToWorker =
    * Transcribe el tramo entre `start` y `end` (segundos). `audio` va la primera vez;
    * para seguir después de detener, el worker usa el audio que ya tiene.
    */
-  | { type: 'transcribe'; audio: Float32Array | null; batch: number; start: number; end: number }
+  /** `audio`: muestras de 16 bits a 16 kHz (ver toPcm en audio.ts). */
+  | { type: 'transcribe'; audio: Int16Array<ArrayBuffer> | null; batch: number; start: number; end: number }
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'stop' };

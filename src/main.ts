@@ -1,9 +1,9 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/figtree';
 import './style.css';
-import { decodeAudio, readFile, toWav } from './audio';
+import { decodeAudio, readFile, toPcm, toWav, type Pcm } from './audio';
 import { toDocx, toSrt } from './export';
-import { deleteSaved, listSaved, putSaved, type Saved, type SavedSegment } from './history';
+import { deleteSaved, getAudio, listSaved, putAudio, putSaved, type Saved, type SavedSegment } from './history';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
 import { StageBackground } from './bg';
 import { Waveform, computePeaks } from './wave';
@@ -88,7 +88,7 @@ let file: File | null = null;
 /** Copia del audio en WAV para reproducirlo con la posición exacta (ver toWav). */
 let wavUrl = '';
 /** Audio decodificado del archivo elegido. Se entrega al worker al transcribir. */
-let audioData: Float32Array | null = null;
+let audioData: Pcm | null = null;
 let duration = 0;
 let device: 'webgpu' | 'wasm' = 'wasm';
 let fp16 = false;
@@ -228,6 +228,20 @@ async function deleteModel(id: string) {
 
 /* ---------- Archivo ---------- */
 
+/** Lee y decodifica un archivo, y lo deja en 16 bits (la mitad de memoria). */
+async function openPcm(f: File): Promise<Pcm> {
+  return toPcm(await decodeAudio(await readFile(f, () => {})));
+}
+
+/**
+ * Dirección para reproducir el audio. En computadores, una copia en WAV (para que el
+ * salto a un minuto sea exacto, ver toWav). En iPhone y iPad, el archivo original: la
+ * copia ocuparía memoria que ahí hace falta para transcribir, y Safari salta bien.
+ */
+function playbackUrl(f: File, pcm: Pcm): string {
+  return URL.createObjectURL(ios ? f : toWav(pcm));
+}
+
 /** Abre el archivo: lo lee, lo decodifica y dibuja su forma de onda. */
 async function setFile(f: File | undefined) {
   if (!f || running) return;
@@ -250,10 +264,10 @@ async function setFile(f: File | undefined) {
     setStage('Abriendo el audio', 'Decodificando el sonido', null);
     const audio = await decodeAudio(buffer);
     if (file !== f) return;
-    audioData = audio;
+    audioData = toPcm(audio);
     duration = audio.length / 16000;
     if (wavUrl) URL.revokeObjectURL(wavUrl);
-    wavUrl = URL.createObjectURL(toWav(audio));
+    wavUrl = playbackUrl(f, audioData);
     clockEl.textContent = formatTime(duration);
     wave.set(computePeaks(audio), duration);
     audioEl.src = wavUrl;
@@ -315,17 +329,66 @@ function send(msg: ToWorker, transfer: Transferable[] = []) {
 function until<T extends FromWorker['type']>(
   type: T,
   onOther: (msg: FromWorker) => void,
+  stallMs = 0,
 ): Promise<Extract<FromWorker, { type: T }>> {
-  return new Promise((resolve, reject) => {
+  return new Promise<Extract<FromWorker, { type: T }>>((resolve, reject) => {
+    let last = performance.now();
+    // Si el worker deja de dar señales por mucho rato (sin estar en pausa), se da por
+    // caído: la tarjeta gráfica o el motor pueden quedar trabados sin avisar.
+    const watchdog = stallMs
+      ? window.setInterval(() => {
+          if (paused) last = performance.now();
+          else if (performance.now() - last > stallMs) reject(new Error(WORKER_GONE));
+        }, 5000)
+      : 0;
     worker!.onmessage = (e: MessageEvent<FromWorker>) => {
+      last = performance.now();
       const msg = e.data;
       if (msg.type === type) resolve(msg as Extract<FromWorker, { type: T }>);
       else if (msg.type === 'error') reject(new Error(msg.message));
       else onOther(msg);
     };
-    worker!.onerror = (e) => reject(new Error(e.message || 'El proceso de transcripción se cerró.'));
+    // Safari a veces cierra el proceso por falta de memoria sin dar mensaje.
+    worker!.onerror = (e) => reject(new Error(e.message || WORKER_GONE));
+    worker!.onmessageerror = () => reject(new Error(WORKER_GONE));
+    finalizers.push(() => clearInterval(watchdog));
+  }).finally(() => {
+    for (const f of finalizers.splice(0)) f();
   });
 }
+const WORKER_GONE = 'El proceso de transcripción se cerró o dejó de responder.';
+const finalizers: (() => void)[] = [];
+
+/**
+ * Errores de los que se puede salir reiniciando el modelo: falta de memoria, el proceso
+ * cerrado por el sistema o trabado, o la tarjeta gráfica reiniciada («device lost»).
+ */
+function isRecoverable(err: unknown): boolean {
+  const text = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+  return /memory|allocation|OOM|bad_alloc|device (was )?lost|GPUDevice|dejó de responder|se cerró/i.test(text);
+}
+
+/* Pantalla encendida mientras transcribe: si el celular o el iPad se bloquea, el
+   navegador congela la pestaña y la transcripción se detiene o se pierde. */
+let wakeLock: { release(): Promise<void> } | null = null;
+async function keepAwake(on: boolean) {
+  try {
+    if (on && !wakeLock && document.visibilityState === 'visible') {
+      wakeLock = (await (navigator as any).wakeLock?.request('screen')) ?? null;
+      (wakeLock as any)?.addEventListener?.('release', () => (wakeLock = null));
+    } else if (!on && wakeLock) {
+      const lock = wakeLock;
+      wakeLock = null;
+      await lock.release();
+    }
+  } catch {
+    /* sin permiso o sin soporte: no pasa nada */
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  // El bloqueo se suelta solo al cambiar de pestaña; se vuelve a pedir al regresar.
+  if (document.visibilityState === 'visible' && running) void keepAwake(true);
+});
 
 startBtn.addEventListener('click', () => void run());
 
@@ -378,6 +441,8 @@ async function run() {
   if (!appendMode) {
     resetText();
     currentId = crypto.randomUUID();
+    // El archivo original queda guardado para poder escucharlo al abrirla desde el historial.
+    putAudio(currentId, file).catch((err) => console.warn('No se pudo guardar el audio', err));
   }
   currentName = file.name;
   currentSize = file.size;
@@ -387,7 +452,7 @@ async function run() {
 
   try {
     await prepareModel(selected);
-    let first: Float32Array | null = audio;
+    let first: Pcm | null = audio;
     for (let i = 0; i < parts.length; i++) {
       job = parts[i];
       // El audio se entrega al worker la primera vez; después lo conserva.
@@ -400,6 +465,7 @@ async function run() {
     fail(err);
   } finally {
     running = false;
+    void keepAwake(false);
     updateReview();
   }
 }
@@ -419,12 +485,12 @@ async function continueFrom() {
   if (running || stoppedAt == null || !file) return;
   running = true;
   try {
-    let audio: Float32Array | null = null;
+    let audio: Pcm | null = null;
     if (!worker) {
       resumeRow.hidden = true;
       setState('preparing');
       setStage('Abriendo el audio', 'Leyendo el archivo', null);
-      audio = await decodeAudio(await readFile(file, () => {}));
+      audio = await openPcm(file);
       await prepareModel(selected);
     }
     await transcribeRecovering(stoppedAt, job.end, audio);
@@ -433,6 +499,7 @@ async function continueFrom() {
     fail(err);
   } finally {
     running = false;
+    void keepAwake(false);
     updateReview();
   }
 }
@@ -459,7 +526,7 @@ async function prepareModel(model: ModelKey) {
     localStorage.getItem('hilos') === '1'
       ? 1
       : ios
-        ? 2
+        ? 1
         : Math.min(4, Math.max(1, Math.ceil((navigator.hardwareConcurrency || 2) / 2)));
   send({ type: 'load', model, device, fp16, ios, threads });
   let filesDone = false;
@@ -501,16 +568,19 @@ let doneUpTo = 0;
  * largos), reinicia el modelo para liberarla y sigue desde donde quedó, sin perder el texto.
  * Solo reintenta si el intento anterior avanzó algo.
  */
-async function transcribeRecovering(from: number, to: number, audio: Float32Array | null, last = true) {
+async function transcribeRecovering(from: number, to: number, audio: Pcm | null, last = true) {
+  let stuck = 0;
   for (let restarts = 0; ; restarts++) {
     doneUpTo = from;
     try {
       await transcribeRange(from, to, audio, last);
       return;
     } catch (err) {
-      const text = err instanceof Error ? err.message : String(err);
       const f = file;
-      if (!/memory|allocation|OOM/i.test(text) || doneUpTo < from + 1 || restarts >= 20 || !f) throw err;
+      // Se reintenta mientras cada intento avance algo (y hasta dos veces sin avance).
+      if (doneUpTo >= from + 1) stuck = 0;
+      else stuck++;
+      if (!isRecoverable(err) || stuck > 2 || restarts >= 20 || !f) throw err;
       console.warn('Sin memoria: se reinicia el modelo y sigue desde', doneUpTo, err);
       from = doneUpTo;
       worker?.terminate();
@@ -519,14 +589,16 @@ async function transcribeRecovering(from: number, to: number, audio: Float32Arra
       audio = null;
       setState('preparing');
       setStage('Liberando memoria', `Se reinicia el modelo y sigue desde ${formatTime(from)}`, null);
-      audio = await decodeAudio(await readFile(f, () => {}));
+      // Un momento para que el sistema recupere la memoria del proceso cerrado.
+      await new Promise((r) => setTimeout(r, 500));
+      audio = await openPcm(f);
       await prepareModel(selected);
     }
   }
 }
 
 /** Transcribe de `from` a `to` (segundos). La onda se pinta a medida que avanza. */
-async function transcribeRange(from: number, to: number, audio: Float32Array | null, last = true) {
+async function transcribeRange(from: number, to: number, audio: Pcm | null, last = true) {
   setState('working');
   stoppedAt = null;
   resumeRow.hidden = true;
@@ -597,6 +669,7 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
     shown = Math.max(shown, Math.min(seconds, to));
   };
   const timer = setInterval(tick, 120);
+  void keepAwake(true);
 
   render();
   setPending(from, '');
@@ -639,7 +712,7 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
       // Se acabó la memoria: el worker recarga el modelo y repite el tramo. No se pierde nada.
       setStage('Liberando memoria', `Sigue desde ${formatTime(lastDone)} en un momento`, null);
     }
-  }).finally(() => clearInterval(timer));
+  }, 150_000).finally(() => clearInterval(timer));
   stopping = false;
   paused = false;
 
@@ -675,6 +748,8 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
 
 function fail(err: unknown) {
   console.error(err);
+  void keepAwake(false);
+  void saveNow(); // lo transcrito queda en el historial antes de mostrar el error
   wave.setPulse(false);
   setPending(null, '');
   worker?.terminate();
@@ -786,6 +861,15 @@ function explainError(err: unknown): string {
   if (/fetch|network|Failed to load/i.test(text)) {
     return 'No se pudo descargar el modelo. Revisa la conexión.';
   }
+  if (/quota|QuotaExceeded|storage/i.test(text)) {
+    return 'No hay espacio en el dispositivo para guardar el modelo. Libera espacio o borra otro modelo descargado y vuelve a intentarlo.';
+  }
+  if (text === WORKER_GONE) {
+    return (
+      'El proceso de transcripción se cerró varias veces seguidas (suele ser falta de memoria). Lo transcrito quedó ' +
+      'guardado. Cierra otras pestañas y apps, elige un modelo más liviano o transcribe por partes.'
+    );
+  }
   return text;
 }
 
@@ -828,7 +912,7 @@ $('other-part').addEventListener('click', async () => {
   setState('opening');
   setStage('Abriendo el audio', 'Leyendo el archivo', null);
   try {
-    audioData = await decodeAudio(await readFile(f, () => {}));
+    audioData = await openPcm(f);
   } catch (err) {
     showError(err, f);
     setState('done');
@@ -943,7 +1027,7 @@ async function renderRecent() {
     const date = new Date(item.date).toLocaleDateString('es', { day: 'numeric', month: 'short' });
     meta.textContent = `${date} · ${formatTime(item.duration)} · ${item.words.toLocaleString('es')} palabras`;
     open.append(name, meta);
-    open.addEventListener('click', () => openSaved(item));
+    open.addEventListener('click', () => void openSaved(item));
     const del = document.createElement('button');
     del.className = 'recent-del';
     del.title = 'Borrar del historial';
@@ -965,8 +1049,11 @@ recentMore.addEventListener('click', () => {
   void renderRecent();
 });
 
-/** Abre una transcripción del historial, sin audio (se puede volver a abrir para escucharla). */
-function openSaved(item: Saved) {
+/**
+ * Abre una transcripción del historial. Si su audio sigue guardado, se abre solo; si no
+ * (las antiguas lo pierden para no llenar el disco), se puede volver a elegir el archivo.
+ */
+async function openSaved(item: Saved) {
   if (running) return;
   ensureBackState();
   audioEl.pause();
@@ -1005,32 +1092,45 @@ function openSaved(item: Saved) {
   statsEl.textContent = `${item.words.toLocaleString('es')} palabras · guardada el ${new Date(item.date).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
   updateReview();
   window.scrollTo({ top: 0 });
+  const stored = await getAudio(item.id);
+  if (stored && currentId === item.id) await attachAudio(stored, false);
 }
 
-/** Vuelve a abrir el audio de una transcripción del historial, sin tocar el texto. */
-$<HTMLInputElement>('relink-file').addEventListener('change', async (e) => {
-  const input = e.currentTarget as HTMLInputElement;
-  const f = input.files?.[0];
-  input.value = '';
-  if (!f || running) return;
+/** Abre el audio de una transcripción ya hecha, sin tocar el texto. */
+async function attachAudio(f: File, save: boolean) {
+  if (running) return;
+  const id = currentId;
   setState('opening');
   setStage('Abriendo el audio', 'Leyendo el archivo', null);
   try {
     const audio = await decodeAudio(await readFile(f, () => {}));
+    if (currentId !== id) return;
+    const pcm = toPcm(audio);
     file = f;
     duration = audio.length / 16000;
-    wavUrl = URL.createObjectURL(toWav(audio));
+    if (wavUrl) URL.revokeObjectURL(wavUrl);
+    wavUrl = playbackUrl(f, pcm);
     audioEl.src = wavUrl;
     wave.set(computePeaks(audio), duration);
     fileNameEl.textContent = f.name;
     clockEl.textContent = `0:00 / ${formatTime(duration)}`;
+    if (save && id) putAudio(id, f).catch(() => {});
   } catch (err) {
     showError(err, f);
   }
+  if (currentId !== id) return;
   setState('done');
   wave.setCoverage(covered);
   updateReview();
   showDoneRow();
+}
+
+/** Vuelve a abrir el audio de una transcripción del historial, sin tocar el texto. */
+$<HTMLInputElement>('relink-file').addEventListener('change', (e) => {
+  const input = e.currentTarget as HTMLInputElement;
+  const f = input.files?.[0];
+  input.value = '';
+  if (f) void attachAudio(f, true);
 });
 
 /* Empezar otra transcripción. Lo anterior queda en el historial. */

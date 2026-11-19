@@ -20,7 +20,7 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 - **Historial:** las últimas 30 transcripciones quedan guardadas en el navegador, con sus correcciones (el audio no se guarda: para escuchar, se vuelve a abrir).
 - **Botón atrás:** cierra lo que esté abierto, pide confirmación antes de detener y vuelve al inicio, en vez de salir de la página.
 - **Exporta:** copia el texto o lo descarga en Word (`.docx`), texto (`.txt`) o subtítulos (`.srt`), con o sin minutos.
-- **Apariencia:** tema automático, claro u oscuro, ocho colores de acento, fondo de puntos, figuras sueltas que flotan o liso, y texto normal o grande.
+- **Apariencia:** tema automático, claro u oscuro, ocho colores de acento, fondo de figuras sueltas que flotan (por defecto), puntos o liso, y texto normal o grande.
 
 ## Modelos
 

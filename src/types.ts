@@ -62,7 +62,7 @@ export type FromWorker =
     }
   /** Avance dentro del tramo actual: hasta dónde llegó el modelo. */
   /** `upTo`: fin del tramo que se está procesando; el avance mostrado no pasa de ahí. */
-  | { type: 'live'; seconds: number; doneWork: number; upTo: number }
+  | { type: 'live'; seconds: number; doneWork: number; upTo: number; totalWork: number }
   | {
       type: 'done';
       ms: number;

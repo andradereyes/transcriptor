@@ -249,6 +249,8 @@ interface ChunkResult {
 
 /** Segundos con voz entre el inicio del audio y `seconds`. Se arma al empezar cada audio. */
 let workUntil: (seconds: number) => number = () => 0;
+/** Segundos de audio con voz en todo el tramo pedido. */
+let totalWorkAll = 0;
 
 /** Mediciones por lote, para entender dónde se va el tiempo. */
 let timings: { audioS: number; tokens: number; tries: number; firstStepMs: number; totalMs: number }[] = [];
@@ -351,7 +353,7 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
   let lastPost = 0;
   let base = offsets[0];
   let upTo = offsets[0] + pieces[0].length / SAMPLE_RATE;
-  if (report) post({ type: 'live', seconds, doneWork: workUntil(seconds), upTo });
+  if (report) post({ type: 'live', seconds, doneWork: workUntil(seconds), upTo, totalWork: totalWorkAll });
   const onStep = (rows: bigint[][]) => {
     if (!firstStepMs) firstStepMs = performance.now() - tStart;
     if (!report) return;
@@ -362,7 +364,7 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
     if (now - lastPost < 250) return;
     lastPost = now;
     // Solo el avance: el texto aparece cuando termina cada bloque (más liviano).
-    post({ type: 'live', seconds, doneWork: workUntil(seconds), upTo });
+    post({ type: 'live', seconds, doneWork: workUntil(seconds), upTo, totalWork: totalWorkAll });
   };
 
   const features: Tensor[] = [];
@@ -449,6 +451,7 @@ async function transcribe(input: Float32Array | null, batch: number, rangeStart:
 
   const voiced = chunks.filter((c) => !c.silent).map((c) => [c.start / SAMPLE_RATE, c.end / SAMPLE_RATE]);
   const totalWork = voiced.reduce((n, [a, b]) => n + (b - a), 0);
+  totalWorkAll = totalWork;
   workUntil = (t) => voiced.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, t) - a), 0);
 
   const piece = (c: { start: number; end: number }) => audio.subarray(c.start, c.end);

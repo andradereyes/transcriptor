@@ -275,22 +275,6 @@ function clearFile() {
   currentId = null;
   document.body.classList.remove('no-audio');
   void renderRecent();
-
-/* Tamaño del texto de la transcripción. */
-function applyTextSize() {
-  const size = localStorage.getItem('texto') === 'large' ? 'large' : 'normal';
-  document.documentElement.dataset.text = size;
-  for (const b of document.querySelectorAll<HTMLElement>('#text-opts [data-text]')) {
-    b.classList.toggle('on', b.dataset.text === size);
-  }
-}
-for (const b of document.querySelectorAll<HTMLElement>('#text-opts [data-text]')) {
-  b.addEventListener('click', () => {
-    localStorage.setItem('texto', b.dataset.text!);
-    applyTextSize();
-  });
-}
-applyTextSize();
   audioData = null;
   fileInput.value = '';
   fileNameEl.textContent = '';
@@ -559,8 +543,28 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
   let ref: { t: number; work: number; sec: number } | null = null;
   let secRate = 0; // segundos de audio por milisegundo
   let finishAt: number | null = null; // cuándo debería terminar (suavizado)
-  let etaText = '';
+  let etaText = ' · calculando cuánto falta';
   let etaShownAt = 0;
+  const t0 = clock();
+  let startWork = -1; // trabajo hecho al empezar (al seguir desde un punto no es 0)
+  let lastEta = 0;
+
+  /**
+   * Estima cuándo termina. Al principio, con lo poco que se lleva (incluye el arranque,
+   * así que tiende a exagerar un poco); con más de 20 s de voz procesados, con el ritmo
+   * desde que terminó el primer tramo, que es más justo. El valor mostrado se mueve de a
+   * poco hacia cada estimación nueva, para que no salte.
+   */
+  const updateEta = (work: number, now: number, weight: number) => {
+    if (totalWork <= 0 || startWork < 0) return;
+    let rate = 0;
+    if (ref && work - ref.work > 20 && now > ref.t) rate = (work - ref.work) / (now - ref.t);
+    else if (now - t0 > 5000 && work - startWork > 1.5) rate = (work - startWork) / (now - t0);
+    if (rate <= 0) return;
+    const target = now + Math.max(0, totalWork - work) / rate;
+    finishAt = finishAt == null ? target : finishAt + weight * (target - finishAt);
+    etaShownAt = 0;
+  };
 
   const render = () => {
     lastShown = { seconds: shown, to };
@@ -603,22 +607,26 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
       upTo = Math.max(upTo, msg.doneSeconds);
       onReal(msg.doneSeconds);
       const now = clock();
+      if (startWork < 0) startWork = 0;
       if (!ref) {
         if (msg.doneWork > 0) ref = { t: now, work: msg.doneWork, sec: msg.doneSeconds };
       } else if (now > ref.t) {
         secRate = (msg.doneSeconds - ref.sec) / (now - ref.t);
-        const workRate = (msg.doneWork - ref.work) / (now - ref.t);
-        // Con al menos 20 s de voz procesados, el promedio ya es confiable.
-        if (msg.doneWork - ref.work > 20 && workRate > 0) {
-          const target = now + (totalWork - msg.doneWork) / workRate;
-          finishAt = finishAt == null ? target : finishAt + 0.35 * (target - finishAt);
-          etaShownAt = 0;
-        }
       }
+      updateEta(msg.doneWork, now, 0.35);
       tick();
       setPending(msg.doneSeconds < to && !stopping ? msg.doneSeconds : null, '');
     } else if (msg.type === 'live') {
       upTo = Math.max(upTo, msg.upTo);
+      totalWork = msg.totalWork;
+      if (startWork < 0) startWork = msg.doneWork;
+      // Mientras no termina el primer tramo, el avance dentro de él ya sirve para estimar
+      // (cada 2 s, con poco peso para que no salte).
+      const now = clock();
+      if (!ref && now - lastEta > 2000) {
+        lastEta = now;
+        updateEta(msg.doneWork, now, finishAt == null ? 1 : 0.2);
+      }
       if (msg.seconds > anchor.sec) onReal(Math.max(lastDone, msg.seconds));
     } else if (msg.type === 'status' && msg.text === 'recovering') {
       // Se acabó la memoria: el worker recarga el modelo y repite el tramo. No se pierde nada.
@@ -1950,7 +1958,7 @@ function applyAppearance() {
   const accent = localStorage.getItem('acento') || ACCENTS[0].hex;
   document.documentElement.dataset.theme = theme;
   const stored = localStorage.getItem('fondo');
-  const pattern = stored && ['dots', 'shapes', 'none'].includes(stored) ? stored : 'dots';
+  const pattern = stored && ['dots', 'shapes', 'none'].includes(stored) ? stored : 'shapes';
   if (pattern === 'shapes') drawShapes();
   document.documentElement.dataset.pattern = pattern;
   for (const b of document.querySelectorAll<HTMLElement>('#pattern-opts [data-pattern]')) {
@@ -2119,3 +2127,20 @@ applyAppearance();
 setState('empty');
 void detectDevice().then(renderModels);
 void renderRecent();
+
+/* Tamaño del texto de la transcripción. */
+function applyTextSize() {
+  const size = localStorage.getItem('texto') === 'large' ? 'large' : 'normal';
+  document.documentElement.dataset.text = size;
+  for (const b of document.querySelectorAll<HTMLElement>('#text-opts [data-text]')) {
+    b.classList.toggle('on', b.dataset.text === size);
+  }
+}
+for (const b of document.querySelectorAll<HTMLElement>('#text-opts [data-text]')) {
+  b.addEventListener('click', () => {
+    localStorage.setItem('texto', b.dataset.text!);
+    applyTextSize();
+
+  });
+}
+applyTextSize();

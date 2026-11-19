@@ -485,30 +485,53 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
   pauseBtn.disabled = false;
   stopBtn.disabled = false;
   const span = Math.max(0.001, to - job.start);
-  const show = (seconds: number, left: string) => {
-    lastShown = { seconds, to };
-    setStage('Transcribiendo', `${formatTime(seconds)} de ${formatTime(to)}${left}`, (seconds - job.start) / span);
-    wave.setDone(job.start, seconds);
+  pausedTotal = 0;
+  paused = false;
+
+  // El modelo avanza por tramos de hasta 30 s, pero el avance se muestra continuo: entre
+  // un dato real y el siguiente se estima al ritmo promedio, sin pasar del final del
+  // tramo en curso ni retroceder nunca.
+  let lastDone = from; // fin del último tramo terminado
+  let totalWork = 0;
+  let upTo = from; // fin del tramo en curso
+  let shown = from; // posición mostrada
+  let anchor = { sec: from, t: clock() }; // último dato real
+  // Ritmos promedio desde que termina el primer tramo con voz (ese incluye costos de
+  // arranque). `work` cuenta solo el audio con voz: los silencios se saltan casi gratis.
+  let ref: { t: number; work: number; sec: number } | null = null;
+  let secRate = 0; // segundos de audio por milisegundo
+  let finishAt: number | null = null; // cuándo debería terminar (suavizado)
+  let etaText = '';
+  let etaShownAt = 0;
+
+  const render = () => {
+    lastShown = { seconds: shown, to };
+    setStage('Transcribiendo', `${formatTime(shown)} de ${formatTime(to)}${etaText}`, (shown - job.start) / span);
+    wave.setDone(job.start, shown);
   };
-  show(from, '');
+  const tick = () => {
+    if (paused || stopping) return;
+    const now = clock();
+    if (secRate > 0) {
+      const est = Math.min(anchor.sec + secRate * (now - anchor.t), upTo - 0.3, to);
+      shown = Math.max(shown, est);
+    }
+    // El tiempo restante cuenta hacia atrás cada segundo, sin saltos.
+    if (finishAt != null && now - etaShownAt >= 1000) {
+      etaShownAt = now;
+      etaText = ` · ${formatLeft(Math.max(0, finishAt - now) / 1000)}`;
+    }
+    render();
+  };
+  const onReal = (seconds: number) => {
+    anchor = { sec: seconds, t: clock() };
+    shown = Math.max(shown, Math.min(seconds, to));
+  };
+  const timer = setInterval(tick, 120);
+
+  render();
   setPending(from, '');
   wave.setPulse(true);
-  let lastDone = from;
-  let totalWork = 0;
-  // El tiempo restante se calcula desde que termina el primer tramo con voz: ese
-  // primero incluye costos de arranque, y los silencios se saltan casi sin costo.
-  let ref: { t: number; work: number } | null = null;
-  const showProgress = (seconds: number, doneWork: number) => {
-    if (paused || stopping) return;
-    let left = '';
-    if (ref && doneWork - ref.work > 20 && totalWork > 0) {
-      const rate = (doneWork - ref.work) / ((performance.now() - ref.t) / 1000);
-      left = ` · quedan ${formatMinutes((totalWork - doneWork) / rate)}`;
-    }
-    show(seconds, left);
-  };
-  paused = false;
-  lastShown = { seconds: from, to };
   wave.setCoverage(job.start, to);
   wave.setStopMark(null);
   send({ type: 'transcribe', audio, batch, start: from, end: to }, audio ? [audio.buffer] : []);
@@ -518,16 +541,31 @@ async function transcribeRange(from: number, to: number, audio: Float32Array | n
       lastDone = msg.doneSeconds;
       doneUpTo = msg.doneSeconds;
       totalWork = msg.totalWork;
-      if (!ref && msg.doneWork > 0) ref = { t: performance.now(), work: msg.doneWork };
-      showProgress(msg.doneSeconds, msg.doneWork);
+      upTo = Math.max(upTo, msg.doneSeconds);
+      onReal(msg.doneSeconds);
+      const now = clock();
+      if (!ref) {
+        if (msg.doneWork > 0) ref = { t: now, work: msg.doneWork, sec: msg.doneSeconds };
+      } else if (now > ref.t) {
+        secRate = (msg.doneSeconds - ref.sec) / (now - ref.t);
+        const workRate = (msg.doneWork - ref.work) / (now - ref.t);
+        // Con al menos 20 s de voz procesados, el promedio ya es confiable.
+        if (msg.doneWork - ref.work > 20 && workRate > 0) {
+          const target = now + (totalWork - msg.doneWork) / workRate;
+          finishAt = finishAt == null ? target : finishAt + 0.35 * (target - finishAt);
+          etaShownAt = 0;
+        }
+      }
+      tick();
       setPending(msg.doneSeconds < to && !stopping ? msg.doneSeconds : null, '');
-    } else if (msg.type === 'live' && !paused && !stopping) {
-      showProgress(Math.max(lastDone, msg.seconds), msg.doneWork);
+    } else if (msg.type === 'live') {
+      upTo = Math.max(upTo, msg.upTo);
+      if (msg.seconds > anchor.sec) onReal(Math.max(lastDone, msg.seconds));
     } else if (msg.type === 'status' && msg.text === 'recovering') {
       // Se acabó la memoria: el worker recarga el modelo y repite el tramo. No se pierde nada.
       setStage('Liberando memoria', `Sigue desde ${formatTime(lastDone)} en un momento`, null);
     }
-  });
+  }).finally(() => clearInterval(timer));
   stopping = false;
   paused = false;
 
@@ -586,11 +624,17 @@ const continueBtn = $<HTMLButtonElement>('continue');
 const resumeRow = $<HTMLElement>('resume-row');
 let paused = false;
 let stopping = false;
+/** Tiempo en pausa, que no cuenta para el ritmo ni para lo que queda. */
+let pausedTotal = 0;
+let pauseStart = 0;
+const clock = () => performance.now() - pausedTotal - (paused ? performance.now() - pauseStart : 0);
 
 /** Último avance mostrado, para volver a mostrarlo al seguir después de una pausa. */
 let lastShown = { seconds: 0, to: 0 };
 
 pauseBtn.addEventListener('click', () => {
+  if (!paused) pauseStart = performance.now();
+  else pausedTotal += performance.now() - pauseStart;
   paused = !paused;
   send({ type: paused ? 'pause' : 'resume' });
   pauseBtn.textContent = paused ? 'Seguir' : 'Pausar';
@@ -1600,9 +1644,15 @@ function formatTime(s: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
-function formatMinutes(s: number): string {
-  if (s < 90) return `${Math.max(1, Math.round(s))} s`;
-  return `${Math.round(s / 60)} min`;
+/** Tiempo restante en palabras simples: «queda menos de 1 min», «quedan unos 12 min». */
+function formatLeft(s: number): string {
+  if (s < 60) return 'queda menos de 1 min';
+  const min = Math.ceil(s / 60);
+  if (min < 90) return min === 1 ? 'queda 1 min' : `quedan unos ${min} min`;
+  const h = Math.floor(min / 60);
+  const m = Math.round((min % 60) / 5) * 5;
+  if (m === 60) return `quedan unas ${h + 1} h`;
+  return `quedan unas ${h} h${m ? ` ${m} min` : ''}`;
 }
 
 function formatBytes(b: number): string {

@@ -350,6 +350,8 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
   let seconds = offsets[0];
   let lastPost = 0;
   let base = offsets[0];
+  let upTo = offsets[0] + pieces[0].length / SAMPLE_RATE;
+  if (report) post({ type: 'live', seconds, doneWork: workUntil(seconds), upTo });
   const onStep = (rows: bigint[][]) => {
     if (!firstStepMs) firstStepMs = performance.now() - tStart;
     if (!report) return;
@@ -360,7 +362,7 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
     if (now - lastPost < 250) return;
     lastPost = now;
     // Solo el avance: el texto aparece cuando termina cada bloque (más liviano).
-    post({ type: 'live', seconds, doneWork: workUntil(seconds) });
+    post({ type: 'live', seconds, doneWork: workUntil(seconds), upTo });
   };
 
   const features: Tensor[] = [];
@@ -377,6 +379,7 @@ async function runPieces(pieces: Float32Array[], offsets: number[], report = tru
     attempts = [];
     for (let i = 0; i < pieces.length; i++) {
       base = offsets[i];
+      upTo = offsets[i] + pieces[i].length / SAMPLE_RATE;
       attempts.push((await generate(features[i], 0, onStep))[0]);
     }
   }

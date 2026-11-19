@@ -61,7 +61,8 @@ export type FromWorker =
       segments: Segment[];
     }
   /** Avance dentro del tramo actual: hasta dónde llegó el modelo. */
-  | { type: 'live'; seconds: number; doneWork: number }
+  /** `upTo`: fin del tramo que se está procesando; el avance mostrado no pasa de ahí. */
+  | { type: 'live'; seconds: number; doneWork: number; upTo: number }
   | {
       type: 'done';
       ms: number;

@@ -114,6 +114,7 @@ async function detectDevice() {
       device = 'webgpu';
       fp16 = adapter.features.has('shader-f16');
       vendor = (adapter.info?.vendor ?? '').toLowerCase();
+      gpuVendor = vendor;
     }
   } catch {
     /* sin WebGPU */
@@ -149,7 +150,7 @@ function renderModels() {
     el.setAttribute('role', 'radio');
     el.dataset.key = m.key;
     el.innerHTML =
-      `<span class="label">${m.name}</span>` +
+      `<span class="label">${m.name}<span class="eta"></span></span>` +
       (m.key === recommended ? '<span class="tag">Recomendado</span>' : '') +
       `<span class="meta">${m.hint}</span>`;
     const choose = () => {
@@ -168,6 +169,90 @@ function renderModels() {
     void refreshModelMeta(el, m.id, m.hint);
   }
   updateModels();
+  updateEstimates();
+}
+
+/* ---------- Cuánto va a demorar cada modelo ----------
+ * Velocidad en segundos de audio por segundo de proceso. Al principio es una estimación
+ * según el equipo; después de cada transcripción se guarda la velocidad real de ese
+ * modelo en este equipo, y con eso se ajustan también las de los otros modelos. */
+
+let gpuVendor = '';
+
+/** Hilos del procesador para el modelo en CPU. En iPhone y iPad, dos, por la memoria. */
+function threadCount(): number {
+  if (localStorage.getItem('hilos') === '1') return 1;
+  if (ios) return 2;
+  return Math.min(4, Math.max(1, Math.ceil((navigator.hardwareConcurrency || 2) / 2)));
+}
+
+/** Velocidades de partida, aproximadas (×tiempo real). */
+function defaultSpeed(model: ModelKey): number {
+  if (device === 'webgpu') {
+    const intel = gpuVendor === 'intel' || ios;
+    return { turbo: intel ? 1 : 3, small: intel ? 2.5 : 5, base: intel ? 5 : 10 }[model];
+  }
+  const threads = crossOriginIsolated ? threadCount() : 1;
+  return { turbo: 0.12, small: 0.4, base: 1.2 }[model] * Math.pow(threads / 2, 0.7);
+}
+
+function speedKey() {
+  return `velocidad:${device}:${device === 'wasm' ? threadCount() : gpuVendor || 'gpu'}`;
+}
+
+function measuredSpeeds(): Partial<Record<ModelKey, number>> {
+  try {
+    return JSON.parse(localStorage.getItem(speedKey()) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+/** Velocidad esperada: la medida si existe; si no, la de partida ajustada por lo medido. */
+function expectedSpeed(model: ModelKey): number {
+  const measured = measuredSpeeds();
+  if (measured[model]) return measured[model]!;
+  const ratios = (Object.keys(measured) as ModelKey[]).map((k) => measured[k]! / defaultSpeed(k));
+  const factor = ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : 1;
+  return defaultSpeed(model) * factor;
+}
+
+/** Guarda la velocidad real de una transcripción (si fue suficientemente larga). */
+function recordSpeed(model: ModelKey, audioSeconds: number, ms: number) {
+  if (audioSeconds < 60 || ms < 1000) return;
+  const speed = audioSeconds / (ms / 1000);
+  const measured = measuredSpeeds();
+  const old = measured[model];
+  measured[model] = old ? old * 0.5 + speed * 0.5 : speed;
+  localStorage.setItem(speedKey(), JSON.stringify(measured));
+}
+
+/** Cuánto audio se va a transcribir con lo elegido ahora. */
+function audioToTranscribe(): number {
+  if (!duration) return 0;
+  if (appendMode) return missingParts(selection).reduce((n, r) => n + (r.end - r.start), 0);
+  return selection ? selection.end - selection.start : duration;
+}
+
+function formatEstimate(s: number): string {
+  if (s < 60) return 'menos de 1 min';
+  const min = Math.round(s / 60);
+  if (min < 60) return `≈ ${min} min`;
+  const h = Math.floor(min / 60);
+  const m = Math.round((min % 60) / 5) * 5;
+  return m === 60 ? `≈ ${h + 1} h` : `≈ ${h} h${m ? ` ${m} min` : ''}`;
+}
+
+/** Pone en cada modelo cuánto demoraría transcribir lo elegido. */
+function updateEstimates() {
+  const seconds = audioToTranscribe();
+  for (const el of modelsBox.querySelectorAll<HTMLElement>('.model')) {
+    const eta = el.querySelector<HTMLElement>('.eta');
+    if (!eta) continue;
+    const key = el.dataset.key as ModelKey;
+    eta.textContent = seconds > 0 ? formatEstimate(seconds / expectedSpeed(key)) : '';
+    eta.title = 'Tiempo aproximado de transcripción en este equipo, sin contar la descarga del modelo';
+  }
 }
 
 /** Muestra el tamaño del modelo o, si ya está descargado, «Descargado · Borrar». */
@@ -523,12 +608,7 @@ async function prepareModel(model: ModelKey) {
   setStage('Preparando el modelo', `1 de 3 · ${step1}`, 0);
   // Hilos del procesador para el modelo en CPU. En iPhone y iPad, dos, por la memoria.
   // Si con varios hilos no carga, se recuerda y se usa uno solo.
-  const threads =
-    localStorage.getItem('hilos') === '1'
-      ? 1
-      : ios
-        ? 2
-        : Math.min(4, Math.max(1, Math.ceil((navigator.hardwareConcurrency || 2) / 2)));
+  const threads = threadCount();
   usedThreads = device === 'wasm' && crossOriginIsolated ? threads : 1;
   send({ type: 'load', model, device, fp16, ios, threads });
   let filesDone = false;
@@ -739,6 +819,8 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
   clockEl.textContent = `${formatTime(audioEl.currentTime)} / ${formatTime(duration)}`;
   const words = segments.reduce((n, s) => n + s.words.length, 0);
   const retried = done.timings.filter((t) => t.tries > 1).length;
+  // Solo cuenta si no hubo reinicios (esos tiempos no son representativos).
+  if (!restartsTotal) recordSpeed(loadedModel ?? selected, Math.min(to, stoppedAt ?? to) - from, done.ms);
   statsEl.textContent =
     `${words.toLocaleString('es')} palabras · ${formatTime(done.ms / 1000)} de proceso ` +
     `(${((Math.min(to, stoppedAt ?? to) - from) / (done.ms / 1000)).toFixed(1).replace('.', ',')}× tiempo real) · ` +
@@ -1270,6 +1352,7 @@ function renderRange() {
         : `Se van a transcribir ${formatTime(missing)} que faltan. Lo que está en color ya está transcrito y se salta.`;
   }
   wave.setSelection(selection);
+  updateEstimates();
 }
 
 /** Lo que falta transcribir dentro de `sel` (o de todo el audio), sin lo ya transcrito. */

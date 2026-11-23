@@ -30,7 +30,7 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 | Equilibrado | Whisper small | Computadores con gráfica integrada. |
 | Rápido | Whisper base | Equipos lentos. Se equivoca bastante. |
 
-La página recomienda uno según el dispositivo. El modelo se descarga una vez, queda en la caché del navegador y se puede borrar desde la misma página.
+La página recomienda uno según el dispositivo y muestra, en cada modelo, cuánto demoraría transcribir lo elegido. Esa estimación parte de valores aproximados según el equipo (con o sin tarjeta gráfica, cuántos núcleos) y después de cada transcripción de más de un minuto se ajusta con la velocidad real medida en ese equipo; la de un modelo también corrige las de los otros. El modelo se descarga una vez, queda en la caché del navegador y se puede borrar desde la misma página.
 
 Como referencia, en un notebook con gráfica integrada Intel y 8 GB de RAM, el modelo Preciso transcribe más o menos a la velocidad del audio: una hora de audio tarda cerca de una hora. En un celular sin aceleración es varias veces más lento.
 

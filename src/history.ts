@@ -30,6 +30,17 @@ export interface Saved {
   words: number;
   covered: { from: number; to: number }[];
   segments: SavedSegment[];
+  /**
+   * `working`: se estaba transcribiendo (si la página se cerró así, quedó a medias).
+   * `stopped`: se detuvo (o falló) antes de terminar el tramo. `done`: terminó.
+   */
+  status?: 'working' | 'stopped' | 'done';
+  /** Desde dónde seguir (segundos) y el tramo que se estaba transcribiendo. */
+  resumeAt?: number;
+  jobStart?: number;
+  jobEnd?: number;
+  /** Modelo con que se transcribió. */
+  model?: string;
 }
 
 /** Cuántas transcripciones se guardan; las más antiguas se borran. */

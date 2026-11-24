@@ -431,6 +431,16 @@ body[data-state='preparing'] .status-title::after {
 @keyframes pulse { 50% { opacity: .45; } }
 
 .model-tag:empty { display: none; }
+.interrupted {
+  margin: 22px auto 0; max-width: 560px; width: 100%; padding: 14px 16px; border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--sheet)); box-shadow: 0 1px 0 var(--line);
+  animation: rise-in .35s ease both;
+}
+body:not([data-state='empty']) .interrupted { display: none; }
+.interrupted p { margin: 0 0 10px; font: 600 14.5px/1.45 var(--display); color: var(--ink); }
+.interrupted-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.recent-status { font-weight: 650; color: var(--ink); }
+.recent-status.unfinished { color: color-mix(in srgb, var(--accent) 70%, var(--ink)); }
 .recent { margin: 22px auto 0; max-width: 560px; width: 100%; animation: rise-in .35s ease both; }
 body:not([data-state='empty']) .recent { display: none; }
 .recent h2 { margin: 0 4px 8px; font: 650 13px var(--display); color: var(--muted); }

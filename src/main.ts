@@ -1,7 +1,7 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/figtree';
 import './style.css';
-import { decodeAudio, readFile, toPcm, toWav, type Pcm } from './audio';
+import { SAMPLE_RATE, decodeAudio, readFile, splitAtPauses, toPcm, toWav, type Pcm } from './audio';
 import { toDocx, toSrt } from './export';
 import { deleteSaved, getAudio, listSaved, putAudio, putSaved, type Saved, type SavedSegment } from './history';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
@@ -61,7 +61,15 @@ function transition(change: () => void) {
 
 type State = 'empty' | 'opening' | 'ready' | 'preparing' | 'working' | 'done';
 
+/** Título de la pestaña: «Transcriptor – 23%», «Transcriptor – Lista»… (null: solo el nombre). */
+function setTabTitle(suffix: string | null) {
+  const title = suffix ? `Transcriptor – ${suffix}` : 'Transcriptor';
+  if (document.title !== title) document.title = title;
+}
+
 function setState(state: State) {
+  if (state === 'empty' || state === 'ready') setTabTitle(null);
+  else if (state === 'preparing') setTabTitle('Preparando');
   // Sin transición de vista aquí: bloquearía los clics durante medio segundo. Los cambios
   // de etapa ya entran con fundidos de CSS; la transición se usa solo cuando el panel sube.
   document.body.dataset.state = state;
@@ -197,7 +205,7 @@ function defaultSpeed(model: ModelKey): number {
 }
 
 function speedKey() {
-  return `velocidad:${device}:${device === 'wasm' ? threadCount() : gpuVendor || 'gpu'}`;
+  return `velocidad-voz:${device}:${device === 'wasm' ? threadCount() : gpuVendor || 'gpu'}`;
 }
 
 function measuredSpeeds(): Partial<Record<ModelKey, number>> {
@@ -219,7 +227,7 @@ function expectedSpeed(model: ModelKey): number {
 
 /** Guarda la velocidad real de una transcripción (si fue suficientemente larga). */
 function recordSpeed(model: ModelKey, audioSeconds: number, ms: number) {
-  if (audioSeconds < 60 || ms < 1000) return;
+  if (audioSeconds < 45 || ms < 1000) return;
   const speed = audioSeconds / (ms / 1000);
   const measured = measuredSpeeds();
   const old = measured[model];
@@ -227,11 +235,33 @@ function recordSpeed(model: ModelKey, audioSeconds: number, ms: number) {
   localStorage.setItem(speedKey(), JSON.stringify(measured));
 }
 
-/** Cuánto audio se va a transcribir con lo elegido ahora. */
+/**
+ * Partes del audio con voz (segundos). Los silencios se saltan casi sin costo, así que
+ * la estimación y la velocidad medida cuentan solo esto. Null: no se sabe (todo cuenta).
+ */
+let voicedRanges: { from: number; to: number }[] | null = null;
+
+function computeVoiced(pcm: Pcm) {
+  try {
+    voicedRanges = splitAtPauses(pcm)
+      .chunks.filter((c) => !c.silent && c.end - c.start >= SAMPLE_RATE / 2)
+      .map((c) => ({ from: c.start / SAMPLE_RATE, to: c.end / SAMPLE_RATE }));
+  } catch {
+    voicedRanges = null;
+  }
+}
+
+/** Segundos con voz entre `a` y `b`. */
+function voicedBetween(a: number, b: number): number {
+  if (!voicedRanges) return Math.max(0, b - a);
+  return voicedRanges.reduce((n, r) => n + Math.max(0, Math.min(b, r.to) - Math.max(a, r.from)), 0);
+}
+
+/** Cuánto audio con voz se va a transcribir con lo elegido ahora. */
 function audioToTranscribe(): number {
   if (!duration) return 0;
-  if (appendMode) return missingParts(selection).reduce((n, r) => n + (r.end - r.start), 0);
-  return selection ? selection.end - selection.start : duration;
+  const parts = appendMode ? missingParts(selection) : [selection ?? { start: 0, end: duration }];
+  return parts.reduce((n, r) => n + voicedBetween(r.start, r.end), 0);
 }
 
 function formatEstimate(s: number): string {
@@ -259,7 +289,9 @@ function updateEstimates() {
 async function refreshModelMeta(el: HTMLElement, id: string, hint: string) {
   const meta = el.querySelector<HTMLElement>('.meta')!;
   if (!(await isCached(id))) {
-    meta.textContent = hint;
+    // El tamaño ayuda a decidir con datos móviles o poco espacio.
+    const size = MODELS.find((m) => m.id === id)?.size;
+    meta.textContent = size ? `${hint} · Descarga ${size}` : hint;
     meta.classList.remove('cached');
     return;
   }
@@ -350,6 +382,7 @@ async function setFile(f: File | undefined) {
     const audio = await decodeAudio(buffer);
     if (file !== f) return;
     audioData = toPcm(audio);
+    computeVoiced(audioData);
     duration = audio.length / 16000;
     if (wavUrl) URL.revokeObjectURL(wavUrl);
     wavUrl = playbackUrl(f, audioData);
@@ -371,6 +404,7 @@ async function setFile(f: File | undefined) {
 
 function clearFile() {
   file = null;
+  voicedRanges = null;
   currentId = null;
   document.body.classList.remove('no-audio');
   void renderRecent();
@@ -442,6 +476,7 @@ function until<T extends FromWorker['type']>(
   });
 }
 const WORKER_GONE = 'El proceso de transcripción se cerró o dejó de responder.';
+const OFFLINE = 'Sin conexión y sin el modelo descargado.';
 const finalizers: (() => void)[] = [];
 
 /**
@@ -512,7 +547,24 @@ function largestGap(): { start: number; end: number } | null {
 
 async function run() {
   if (!file || !audioData || running) return;
+  // Sin internet y sin el modelo descargado no hay cómo empezar: se avisa antes.
+  const info = MODELS.find((m) => m.key === selected)!;
+  if (!navigator.onLine && !(await isCached(info.id))) {
+    showError(new Error(OFFLINE));
+    return;
+  }
+  // Dos transcripciones a la vez casi seguro se quedan sin memoria.
+  const live = otherTab();
+  if (
+    live &&
+    live.tab !== TAB_ID &&
+    !confirm('Hay una transcripción en curso en otra pestaña. Hacer dos a la vez puede quedarse sin memoria. ¿Empezar igual?')
+  ) {
+    return;
+  }
+  if (!file || !audioData || running) return;
   running = true;
+  startHeartbeat();
   exported = false;
   const audio = audioData;
   audioData = null; // el buffer se entrega al worker y deja de servir aquí
@@ -523,12 +575,13 @@ async function run() {
   // dentro del tramo elegido; lo ya transcrito se salta.
   const parts = appendMode ? missingParts(selection) : [selection ?? { start: 0, end: duration }];
   job = parts[0] ?? { start: 0, end: 0 };
+  doneUpTo = job.start;
   restartsTotal = 0;
   if (!appendMode) {
     resetText();
     currentId = crypto.randomUUID();
     // El archivo original queda guardado para poder escucharlo al abrirla desde el historial.
-    putAudio(currentId, file).catch((err) => console.warn('No se pudo guardar el audio', err));
+    void saveAudioIfRoom(currentId, file);
   }
   currentName = file.name;
   currentSize = file.size;
@@ -552,6 +605,8 @@ async function run() {
   } finally {
     running = false;
     void keepAwake(false);
+    stopHeartbeat();
+    void saveNow(); // ya no está «en curso»: queda como lista o detenida
     updateReview();
   }
 }
@@ -570,6 +625,8 @@ function releaseModel() {
 async function continueFrom() {
   if (running || stoppedAt == null || !file) return;
   running = true;
+  startHeartbeat();
+  doneUpTo = stoppedAt;
   try {
     let audio: Pcm | null = null;
     if (!worker) {
@@ -586,6 +643,8 @@ async function continueFrom() {
   } finally {
     running = false;
     void keepAwake(false);
+    stopHeartbeat();
+    void saveNow(); // ya no está «en curso»: queda como lista o detenida
     updateReview();
   }
 }
@@ -734,6 +793,7 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
 
   const render = () => {
     lastShown = { seconds: shown, to };
+    if (!paused && !stopping) setTabTitle(`${Math.floor(((shown - job.start) / span) * 100)}%`);
     setStage('Transcribiendo', `${formatTime(shown)} de ${formatTime(to)}${etaText}`, (shown - job.start) / span);
     wave.setDone(job.start, shown);
   };
@@ -813,6 +873,7 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
   wave.setCoverage(covered);
   wave.setStopMark(stoppedAt);
   if (stoppedAt == null && last) announceDone();
+  else if (stoppedAt != null) setTabTitle('Detenida');
   showDoneRow();
   void saveNow();
   wave.setDone(0, audioEl.currentTime);
@@ -820,7 +881,7 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
   const words = segments.reduce((n, s) => n + s.words.length, 0);
   const retried = done.timings.filter((t) => t.tries > 1).length;
   // Solo cuenta si no hubo reinicios (esos tiempos no son representativos).
-  if (!restartsTotal) recordSpeed(loadedModel ?? selected, Math.min(to, stoppedAt ?? to) - from, done.ms);
+  if (!restartsTotal) recordSpeed(loadedModel ?? selected, voicedBetween(from, Math.min(to, stoppedAt ?? to)), done.ms);
   statsEl.textContent =
     `${words.toLocaleString('es')} palabras · ${formatTime(done.ms / 1000)} de proceso ` +
     `(${((Math.min(to, stoppedAt ?? to) - from) / (done.ms / 1000)).toFixed(1).replace('.', ',')}× tiempo real) · ` +
@@ -843,7 +904,12 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
 function fail(err: unknown) {
   console.error(err);
   void keepAwake(false);
-  void saveNow(); // lo transcrito queda en el historial antes de mostrar el error
+  stopHeartbeat();
+  // Lo transcrito queda en el historial, como detenido en el punto al que llegó, antes de
+  // mostrar el error: así se puede seguir después desde «Recientes».
+  if (running && doneUpTo > job.start) stoppedAt = doneUpTo;
+  running = false;
+  void saveNow();
   wave.setPulse(false);
   setPending(null, '');
   worker?.terminate();
@@ -884,6 +950,7 @@ pauseBtn.addEventListener('click', () => {
   if (paused) {
     // El tramo que se estaba procesando se descarta y se repite al seguir.
     setPending(null, '');
+    setTabTitle('En pausa');
     setStage('En pausa', `Quedó en ${formatTime(lastShown.seconds)}. Toca «Seguir» para continuar.`, null);
     workPercent.textContent = `${Math.floor(((lastShown.seconds - job.start) / Math.max(0.001, lastShown.to - job.start)) * 100)}%`;
   } else {
@@ -899,6 +966,7 @@ stopBtn.addEventListener('click', () => {
   wave.setPulse(false);
   setPending(null, '');
   document.body.classList.add('is-paused');
+  setTabTitle('Deteniendo');
   setStage('Deteniendo', 'Se guarda lo transcrito hasta ahora', null);
 });
 continueBtn.addEventListener('click', () => void continueFrom());
@@ -958,6 +1026,10 @@ function explainError(err: unknown): string {
   if (/quota|QuotaExceeded|storage/i.test(text)) {
     return 'No hay espacio en el dispositivo para guardar el modelo. Libera espacio o borra otro modelo descargado y vuelve a intentarlo.';
   }
+  if (text === OFFLINE) {
+    const name = MODELS.find((m) => m.key === selected)!.name;
+    return `No hay conexión a internet y el modelo ${name} no está descargado. Conéctate o elige un modelo que diga «Descargado».`;
+  }
   if (text === WORKER_GONE) {
     return (
       'El proceso de transcripción se cerró varias veces seguidas (suele ser falta de memoria). Lo transcrito quedó ' +
@@ -1007,6 +1079,7 @@ $('other-part').addEventListener('click', async () => {
   setStage('Abriendo el audio', 'Leyendo el archivo', null);
   try {
     audioData = await openPcm(f);
+    computeVoiced(audioData);
   } catch (err) {
     showError(err, f);
     setState('done');
@@ -1027,6 +1100,77 @@ $('other-part').addEventListener('click', async () => {
 $('new-audio').addEventListener('click', () => newBtn.click());
 
 /* ---------- Historial ---------- */
+
+/** Guarda el audio en el historial solo si queda espacio; si no, avisa (el texto sí se guarda). */
+async function saveAudioIfRoom(id: string, f: File) {
+  try {
+    const est = await navigator.storage?.estimate?.();
+    if (est?.quota && est.usage != null && est.quota - est.usage < f.size * 1.2 + 50 * 1024 ** 2) {
+      showToast('No hay espacio para guardar el audio; el texto sí se guarda.');
+      return;
+    }
+    await putAudio(id, f);
+  } catch (err) {
+    console.warn('No se pudo guardar el audio', err);
+  }
+}
+
+/* Una sola transcripción a la vez: mientras transcribe, esta pestaña deja una «señal de
+   vida» cada 5 s. Sirve para avisar si se intenta transcribir en otra pestaña y para
+   saber, al volver, si una transcripción «en curso» quedó a medias o sigue en otra. */
+const TAB_ID = Math.random().toString(36).slice(2);
+let heartbeat = 0;
+function beat() {
+  localStorage.setItem('en-curso', JSON.stringify({ tab: TAB_ID, id: currentId, t: Date.now() }));
+}
+function startHeartbeat() {
+  beat();
+  clearInterval(heartbeat);
+  heartbeat = window.setInterval(beat, 5000);
+}
+function stopHeartbeat() {
+  clearInterval(heartbeat);
+  heartbeat = 0;
+  if (otherTab()?.tab === TAB_ID) localStorage.removeItem('en-curso');
+}
+/** La transcripción que está corriendo en alguna pestaña (esta u otra), si la hay. */
+function otherTab(): { tab: string; id: string | null; t: number } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem('en-curso') ?? 'null');
+    return v && Date.now() - v.t < 20_000 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/* Aviso al volver: una transcripción quedó a medias porque se cerró la página. */
+let interruptedItem: Saved | null = null;
+function hideInterrupted() {
+  $('interrupted').hidden = true;
+}
+function showInterrupted(items: Saved[]) {
+  const live = otherTab();
+  interruptedItem =
+    items.find((i) => i.status === 'working' && !(live && live.id === i.id) && i.id !== currentId) ?? null;
+  const box = $('interrupted');
+  box.hidden = !interruptedItem;
+  if (!interruptedItem) return;
+  const at = interruptedItem.resumeAt ?? 0;
+  $('interrupted-text').textContent =
+    `Quedó una transcripción sin terminar: «${interruptedItem.name}», transcrito hasta ` +
+    `${formatTime(at)} de ${formatTime(interruptedItem.duration)}.`;
+  $('interrupted-resume').textContent = `Seguir desde ${formatTime(at)}`;
+}
+$('interrupted-resume').addEventListener('click', () => {
+  if (interruptedItem) void openSaved(interruptedItem, true);
+});
+$('interrupted-discard').addEventListener('click', async () => {
+  const item = interruptedItem;
+  if (!item || !confirm(`¿Descartar «${item.name}»? Se borran el texto y el audio guardados.`)) return;
+  await deleteSaved(item.id);
+  hideInterrupted();
+  void renderRecent();
+});
 
 /** La transcripción en pantalla, en el historial. */
 let currentId: string | null = null;
@@ -1063,7 +1207,9 @@ function saveSoon() {
 
 async function saveNow() {
   clearTimeout(saveTimer);
-  if (!currentId || restoring || !segments.length) return;
+  // Mientras transcribe se guarda aunque no haya texto todavía, para poder seguir si la
+  // página se cierra.
+  if (!currentId || restoring || (!segments.length && !running)) return;
   const segs = serialize();
   // Mientras transcribe, lo hecho hasta ahora del tramo en curso también cuenta.
   const done = [...covered];
@@ -1078,6 +1224,11 @@ async function saveNow() {
       words: segs.reduce((n, s) => n + s.words.length, 0),
       covered: mergeRanges(done),
       segments: segs,
+      status: running ? 'working' : stoppedAt != null ? 'stopped' : 'done',
+      resumeAt: running ? Math.max(job.start, doneUpTo) : (stoppedAt ?? undefined),
+      jobStart: job.start,
+      jobEnd: job.end,
+      model: loadedModel ?? selected,
     });
   } catch (err) {
     console.warn('No se pudo guardar en el historial', err);
@@ -1106,6 +1257,7 @@ let recentAll = false;
 
 async function renderRecent() {
   const items = await listSaved();
+  showInterrupted(items);
   recentBox.hidden = items.length === 0;
   recentList.innerHTML = '';
   const shown = recentAll ? items : items.slice(0, 4);
@@ -1119,7 +1271,14 @@ async function renderRecent() {
     const meta = document.createElement('span');
     meta.className = 'recent-meta';
     const date = new Date(item.date).toLocaleDateString('es', { day: 'numeric', month: 'short' });
-    meta.textContent = `${date} · ${formatTime(item.duration)} · ${item.words.toLocaleString('es')} palabras`;
+    meta.textContent = `${date} · ${formatTime(item.duration)} · ${item.words.toLocaleString('es')} palabras · `;
+    // Estado: lista, sin terminar (se cerró o se detuvo) o con partes por transcribir.
+    const status = document.createElement('span');
+    const missing = item.duration - item.covered.reduce((n, r) => n + (r.to - r.from), 0);
+    const unfinished = item.status === 'working' || item.status === 'stopped';
+    status.className = 'recent-status' + (unfinished || missing > 1 ? ' unfinished' : '');
+    status.textContent = unfinished ? 'Sin terminar' : missing > 1 ? `Faltan ${formatTime(missing)}` : 'Lista';
+    meta.append(status);
     open.append(name, meta);
     open.addEventListener('click', () => void openSaved(item));
     const del = document.createElement('button');
@@ -1147,8 +1306,9 @@ recentMore.addEventListener('click', () => {
  * Abre una transcripción del historial. Si su audio sigue guardado, se abre solo; si no
  * (las antiguas lo pierden para no llenar el disco), se puede volver a elegir el archivo.
  */
-async function openSaved(item: Saved) {
+async function openSaved(item: Saved, resume = false) {
   if (running) return;
+  hideInterrupted();
   ensureBackState();
   audioEl.pause();
   closeEditor();
@@ -1163,8 +1323,18 @@ async function openSaved(item: Saved) {
   currentName = item.name;
   currentSize = item.size;
   duration = item.duration;
-  job = { start: 0, end: duration };
-  stoppedAt = null;
+  // Si quedó a medias, se puede seguir desde donde llegó, con el mismo modelo.
+  const unfinished = (item.status === 'working' || item.status === 'stopped') && item.resumeAt != null;
+  job = { start: item.jobStart ?? 0, end: item.jobEnd ?? duration };
+  stoppedAt = unfinished ? item.resumeAt! : null;
+  if (unfinished && item.model && MODELS.some((m) => m.key === item.model)) {
+    selected = item.model as ModelKey;
+    updateModels();
+  }
+  // Ya no cuenta como «se cerró a medias»: queda como detenida.
+  if (item.status === 'working') void putSaved({ ...item, status: 'stopped' }).catch(() => {});
+  voicedRanges = null;
+  setTabTitle(null);
   fileNameEl.textContent = item.name;
   clockEl.textContent = '';
   $('model-tag').textContent = '';
@@ -1182,12 +1352,14 @@ async function openSaved(item: Saved) {
   restoring = false;
   covered = item.covered;
   setState('done');
+  wave.setStopMark(stoppedAt);
   showDoneRow();
   statsEl.textContent = `${item.words.toLocaleString('es')} palabras · guardada el ${new Date(item.date).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
   updateReview();
   window.scrollTo({ top: 0 });
   const stored = await getAudio(item.id);
   if (stored && currentId === item.id) await attachAudio(stored, false);
+  if (resume && file && currentId === item.id && stoppedAt != null) void continueFrom();
 }
 
 /** Abre el audio de una transcripción ya hecha, sin tocar el texto. */
@@ -1200,6 +1372,7 @@ async function attachAudio(f: File, save: boolean) {
     const audio = await decodeAudio(await readFile(f, () => {}));
     if (currentId !== id) return;
     const pcm = toPcm(audio);
+    computeVoiced(pcm);
     file = f;
     duration = audio.length / 16000;
     if (wavUrl) URL.revokeObjectURL(wavUrl);
@@ -2066,15 +2239,25 @@ function showToast(text: string) {
   }, 4000);
 }
 
-const baseTitle = document.title;
 function announceDone() {
   chime();
-  // Si la pestaña no está a la vista, el título también avisa hasta volver.
-  if (document.hidden) {
-    document.title = '✓ Lista · ' + baseTitle;
-    document.addEventListener('visibilitychange', () => (document.title = baseTitle), { once: true });
+  setTabTitle('Lista');
+  // Si la pestaña no está a la vista, también una notificación del sistema (si se permitió).
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      new Notification('Transcripción lista', { body: currentName, icon: '/favicon.svg' });
+    } catch {
+      /* algunos navegadores solo permiten notificaciones desde un service worker */
+    }
   }
 }
+
+/* El permiso para notificar se pide al tocar «Transcribir» la primera vez (no al abrir la página). */
+startBtn.addEventListener('click', () => {
+  if ('Notification' in window && Notification.permission === 'default') {
+    void Notification.requestPermission().catch(() => {});
+  }
+});
 
 /* ---------- Fondo «Formas» ---------- */
 

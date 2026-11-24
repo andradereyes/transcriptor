@@ -18,6 +18,9 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 - **Avisa al terminar** con un sonido corto, que se puede apagar.
 - **Otra parte del mismo audio:** al terminar se puede transcribir lo que falta (todo o un tramo). Lo ya transcrito se ve en color en la onda y se salta; el texto nuevo queda en su lugar según el minuto.
 - **Historial:** las últimas 30 transcripciones quedan guardadas en el navegador, con sus correcciones. El archivo de audio original también se guarda para las 8 más recientes (hasta 1,5 GB en total), así se pueden escuchar al abrirlas; en las más antiguas se puede volver a elegir el archivo.
+- **Si se cierra a medias:** cada transcripción queda marcada como «en curso» en el historial mientras se hace. Si la pestaña o el navegador se cierran (o el iPad la cierra solo), al volver aparece un aviso para seguir desde donde quedó (con el audio guardado y el mismo modelo) o descartarla, lo que borra el texto y el audio guardados. En «Recientes» cada una dice si está lista, sin terminar o cuánto falta.
+- **Una a la vez:** si ya hay una transcripción en otra pestaña, avisa antes de empezar otra (dos a la vez casi seguro se quedan sin memoria).
+- **Avisos:** la pestaña muestra el avance en su título («Transcriptor – 23%»). Al terminar suena un jingle y, si la pestaña no está a la vista, llega una notificación (si se dio permiso). Sin internet y sin el modelo descargado, avisa antes de empezar. Si no queda espacio para guardar el audio en el historial, se guarda solo el texto y se avisa.
 - **Botón atrás:** cierra lo que esté abierto, pide confirmación antes de detener y vuelve al inicio, en vez de salir de la página.
 - **Exporta:** copia el texto o lo descarga en Word (`.docx`), texto (`.txt`) o subtítulos (`.srt`), con o sin minutos.
 - **Apariencia:** tema automático, claro u oscuro, ocho colores de acento (celeste por defecto), fondo de figuras sueltas que flotan (por defecto), puntos o liso, y texto normal o grande.
@@ -30,7 +33,7 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 | Equilibrado | Whisper small | Computadores con gráfica integrada. |
 | Rápido | Whisper base | Equipos lentos. Se equivoca bastante. |
 
-La página recomienda uno según el dispositivo y muestra, en cada modelo, cuánto demoraría transcribir lo elegido. Esa estimación parte de valores aproximados según el equipo (con o sin tarjeta gráfica, cuántos núcleos) y después de cada transcripción de más de un minuto se ajusta con la velocidad real medida en ese equipo; la de un modelo también corrige las de los otros. El modelo se descarga una vez, queda en la caché del navegador y se puede borrar desde la misma página.
+La página recomienda uno según el dispositivo y muestra, en cada modelo, cuánto demoraría transcribir lo elegido (contando solo la parte con voz, porque los silencios se saltan) y cuánto pesa su descarga. Esa estimación parte de valores aproximados según el equipo (con o sin tarjeta gráfica, cuántos núcleos) y después de cada transcripción de más de un minuto se ajusta con la velocidad real medida en ese equipo; la de un modelo también corrige las de los otros. El modelo se descarga una vez, queda en la caché del navegador y se puede borrar desde la misma página.
 
 Como referencia, en un notebook con gráfica integrada Intel y 8 GB de RAM, el modelo Preciso transcribe más o menos a la velocidad del audio: una hora de audio tarda cerca de una hora. En un celular sin aceleración es varias veces más lento.
 

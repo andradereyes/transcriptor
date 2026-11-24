@@ -301,6 +301,12 @@ body[data-state='ready'] .range-hint { display: block; }
 .tip strong:not(:first-child) { margin-top: 8px; }
 .info:hover .tip, .info:focus .tip, .info:focus-within .tip { display: block; }
 @media (max-width: 640px) { .tip { left: auto; right: -12px; transform: none; } }
+/* La explicación de las dudosas se ancla al inicio de la fila y se abre hacia la derecha,
+   así cabe también en el celular. */
+.review-main { position: relative; }
+.review-main .info { margin-left: -2px; position: static; }
+.review-main .tip { left: 0; right: auto; transform: none; width: min(320px, calc(100vw - 64px)); }
+.seg-control button.on[data-threshold] { background: var(--tick); color: #1e1b22; }
 
 .resume-row {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
@@ -526,9 +532,7 @@ body.no-audio .wave-box, body.no-audio .transport, body.no-audio .zoom, body.no-
   .transport { grid-row: 1; }
   .review-main { grid-column: 1; grid-row: 2; }
   .tools { grid-column: 2; grid-row: 2; }
-  .sens { grid-column: 1 / -1; grid-row: 3; width: 100%; }
   .work-actions .chip-btn.ghost { box-shadow: inset 0 0 0 1px var(--stage-line); }
-  .sens button { flex: 1; padding: 7px 0; }
   .spacer { display: none; }
   .resume-row { flex-direction: column; align-items: stretch; text-align: center; }
   .resume-actions { justify-content: center; }

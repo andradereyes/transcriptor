@@ -89,6 +89,12 @@
               <button data-text="normal">Normal</button>
               <button data-text="large">Grande</button>
             </div>
+            <p class="set-label">Marcar palabras dudosas</p>
+            <div class="seg-control" role="radiogroup" aria-label="Cuántas palabras dudosas marcar">
+              <button data-threshold="0.25">Pocas</button>
+              <button data-threshold="0.5">Normal</button>
+              <button data-threshold="0.8">Muchas</button>
+            </div>
             <button class="set-row" id="vocab-open">
               <span>Correcciones guardadas</span>
               <span class="set-row-end"><span id="vocab-count">0</span>
@@ -207,12 +213,17 @@
           <div class="review">
             <span class="review-main">
               <span class="review-count" id="review-count"></span>
-              <button class="chip-btn" id="review" hidden>Revisar</button>
-            </span>
-            <span class="sens" role="radiogroup" aria-label="Cuántas palabras marcar" title="Cuántas palabras marcar como dudosas">
-              <button data-threshold="0.25">Pocas</button>
-              <button data-threshold="0.5">Normal</button>
-              <button data-threshold="0.8">Muchas</button>
+              <span class="info" tabindex="0" role="button" aria-label="Qué son las palabras dudosas" aria-describedby="doubt-tip">
+                <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 8a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1Zm0-4a1.25 1.25 0 1 0 0 2.5A1.25 1.25 0 0 0 12 6Z"/></svg>
+                <span class="tip" id="doubt-tip" role="tooltip">
+                  <strong>Palabras dudosas</strong>
+                  Las que están en amarillo son las que el modelo no está seguro de haber oído bien. Tócalas para
+                  escuchar ese momento y corregirlas, o usa «Revisarlas» para ir de una en una.
+                  <strong>¿Muchas o muy pocas?</strong>
+                  En Ajustes eliges cuántas marcar.
+                </span>
+              </span>
+              <button class="chip-btn" id="review" hidden>Revisarlas</button>
             </span>
           </div>
 

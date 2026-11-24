@@ -1894,7 +1894,9 @@ function updateReview() {
   saveSoon();
   const list = doubts();
   const n = list.length;
-  reviewCount.innerHTML = n === 0 ? (running ? '' : 'Nada que revisar') : `<b>${n}</b> por revisar`;
+  reviewCount.innerHTML =
+    n === 0 ? (running ? '' : 'Sin palabras dudosas') : `<b>${n}</b> ${n === 1 ? 'palabra dudosa' : 'palabras dudosas'}`;
+  reviewBtn.textContent = n === 1 ? 'Revisarla' : 'Revisarlas';
   reviewBtn.hidden = n === 0;
   // Franja bajo la onda con el momento de cada palabra dudosa.
   wave.setMarks(

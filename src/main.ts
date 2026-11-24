@@ -3,6 +3,7 @@ import '@fontsource-variable/figtree';
 import './style.css';
 import { SAMPLE_RATE, decodeAudio, readFile, splitAtPauses, toPcm, toWav, type Pcm } from './audio';
 import { toDocx, toSrt } from './export';
+import { BUNDLE_EXT, encodeMp3, isBundle, makeBundle, readBundle } from './bundle';
 import { deleteSaved, getAudio, listSaved, putAudio, putSaved, type Saved, type SavedSegment } from './history';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
 import { StageBackground } from './bg';
@@ -362,6 +363,12 @@ function playbackUrl(f: File, pcm: Pcm): string {
 /** Abre el archivo: lo lee, lo decodifica y dibuja su forma de onda. */
 async function setFile(f: File | undefined) {
   if (!f || running) return;
+  // Un archivo «para seguir en otro equipo»: se abre como transcripción, no como audio.
+  if (isBundle(f)) {
+    fileInput.value = '';
+    void importBundle(f);
+    return;
+  }
   ensureBackState();
   file = f;
   appendMode = false;
@@ -1098,6 +1105,71 @@ $('other-part').addEventListener('click', async () => {
 });
 
 $('new-audio').addEventListener('click', () => newBtn.click());
+
+/* ---------- Llevar a otro equipo ---------- */
+
+let exporting = false;
+
+/** Descarga un .transcripcion con el texto, lo que falta y el audio comprimido. */
+async function exportBundle(name: string) {
+  toggleDownload(false);
+  if (!currentId || exporting) return;
+  if (running) {
+    showToast('Detén la transcripción antes, para llevarla hasta donde va.');
+    return;
+  }
+  exporting = true;
+  try {
+    await saveNow();
+    const item = (await listSaved()).find((i) => i.id === currentId);
+    if (!item) return;
+    let mp3: Uint8Array | null = null;
+    const source = file ?? (await getAudio(item.id));
+    if (source) {
+      showToast('Preparando el archivo…');
+      try {
+        const pcm = await openPcm(source);
+        let last = -1;
+        mp3 = await encodeMp3(pcm, (p) => {
+          const pct = Math.floor(p * 10) * 10;
+          if (pct !== last) showToast(`Comprimiendo el audio… ${(last = pct)}%`);
+        });
+      } catch (err) {
+        console.warn('No se pudo comprimir el audio', err);
+      }
+    }
+    const blob = makeBundle(item, mp3);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${name}${BUNDLE_EXT}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    showToast(
+      mp3
+        ? `Listo (${formatBytes(blob.size)}). En el otro equipo, ábrelo con «Elegir audio».`
+        : 'Listo, solo con el texto: el audio no está guardado. En el otro equipo, ábrelo con «Elegir audio».',
+    );
+  } finally {
+    exporting = false;
+  }
+}
+
+/** Abre un .transcripcion: queda en el historial de este equipo, lista para seguir. */
+async function importBundle(f: File) {
+  if (running) return;
+  try {
+    const { item, audio } = await readBundle(f);
+    if (item.status === 'working') item.status = 'stopped';
+    item.date = Date.now();
+    await putSaved(item);
+    if (audio) await putAudio(item.id, audio);
+    await openSaved(item);
+    showToast(`Se abrió «${item.name}».`);
+  } catch (err) {
+    console.error(err);
+    showError(err);
+  }
+}
 
 /* ---------- Historial ---------- */
 
@@ -2170,8 +2242,12 @@ function paragraphs() {
 
 for (const b of dlMenu.querySelectorAll<HTMLElement>('[data-format]')) {
   b.addEventListener('click', () => {
-    const name = file?.name.replace(/\.[^.]+$/, '') ?? 'transcripcion';
+    const name = (file?.name ?? (currentName || 'transcripcion')).replace(/\.[^.]+$/, '');
     const format = b.dataset.format!;
+    if (format === 'transcripcion') {
+      void exportBundle(name);
+      return;
+    }
     let blob: Blob;
     if (format === 'docx') blob = toDocx(name, paragraphs(), dlTimes.checked);
     else if (format === 'srt') {

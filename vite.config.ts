@@ -6,7 +6,8 @@ import { defineConfig, type Plugin } from 'vite';
 const dropUnusedWasm = (): Plugin => ({
   name: 'drop-unused-wasm',
   generateBundle(_, bundle) {
-    for (const name of Object.keys(bundle)) if (name.endsWith('.wasm')) delete bundle[name];
+    // Solo el de ONNX Runtime: el del compresor MP3 (mp3-*.wasm) sí se usa.
+    for (const name of Object.keys(bundle)) if (name.endsWith('.wasm') && /ort|onnx/i.test(name)) delete bundle[name];
   },
 });
 

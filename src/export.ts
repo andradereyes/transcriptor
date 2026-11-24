@@ -149,14 +149,14 @@ function crc32(data: Uint8Array) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function zip(files: [string, string][]): Uint8Array<ArrayBuffer> {
+export function zip(files: [string, string | Uint8Array][]): Uint8Array<ArrayBuffer> {
   const enc = new TextEncoder();
   const local: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
-  for (const [name, text] of files) {
+  for (const [name, content] of files) {
     const nameBytes = enc.encode(name);
-    const data = enc.encode(text);
+    const data = typeof content === 'string' ? enc.encode(content) : content;
     const crc = crc32(data);
     const head = new DataView(new ArrayBuffer(30));
     head.setUint32(0, 0x04034b50, true);
@@ -197,6 +197,26 @@ function zip(files: [string, string][]): Uint8Array<ArrayBuffer> {
   for (const b of parts) {
     out.set(b, pos);
     pos += b.length;
+  }
+  return out;
+}
+
+/** Lee un zip sin compresión, como los que arma zip(). Devuelve los archivos por nombre. */
+export function unzip(bytes: Uint8Array): Map<string, Uint8Array> {
+  const out = new Map<string, Uint8Array>();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const dec = new TextDecoder();
+  let pos = 0;
+  while (pos + 30 <= bytes.length && view.getUint32(pos, true) === 0x04034b50) {
+    const method = view.getUint16(pos + 8, true);
+    const size = view.getUint32(pos + 18, true);
+    const nameLen = view.getUint16(pos + 26, true);
+    const extraLen = view.getUint16(pos + 28, true);
+    const name = dec.decode(bytes.subarray(pos + 30, pos + 30 + nameLen));
+    const start = pos + 30 + nameLen + extraLen;
+    if (method !== 0) throw new Error('Archivo comprimido no compatible');
+    out.set(name, bytes.subarray(start, start + size));
+    pos = start + size;
   }
   return out;
 }

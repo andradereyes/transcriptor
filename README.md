@@ -22,6 +22,7 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 - **Una a la vez:** si ya hay una transcripción en otra pestaña, avisa antes de empezar otra (dos a la vez casi seguro se quedan sin memoria).
 - **Avisos:** la pestaña muestra el avance en su título («Transcriptor – 23%»). Al terminar suena un jingle y, si la pestaña no está a la vista, llega una notificación (si se dio permiso). Sin internet y sin el modelo descargado, avisa antes de empezar. Si no queda espacio para guardar el audio en el historial, se guarda solo el texto y se avisa.
 - **Botón atrás:** cierra lo que esté abierto, pide confirmación antes de detener y vuelve al inicio, en vez de salir de la página.
+- **Seguir en otro equipo:** en el menú de descarga, «Para seguir en otro equipo» baja un archivo `.transcripcion` con el texto, las correcciones, lo que falta y una copia comprimida del audio: solo la voz que usa el modelo (MP3 de 32 kbps, un canal, 16 kHz), unos 14 MB por hora aunque el original sea un video de 700 MB. En el otro equipo se abre con «Elegir audio» y queda en su historial, lista para seguir. No pasa por ningún servidor: se lleva por WhatsApp, AirDrop, correo o un pendrive. La compresión usa [wasm-media-encoders](https://github.com/arseneyr/wasm-media-encoders) (LAME en WebAssembly).
 - **Exporta:** copia el texto o lo descarga en Word (`.docx`), texto (`.txt`) o subtítulos (`.srt`), con o sin minutos.
 - **Apariencia:** tema automático, claro u oscuro, ocho colores de acento (celeste por defecto), fondo de figuras sueltas que flotan (por defecto), puntos o liso, y texto normal o grande.
 
@@ -81,7 +82,8 @@ Archivos principales:
 - `src/bg.ts`: el fondo animado del panel.
 - `src/export.ts`: Word y subtítulos.
 - `src/history.ts`: el historial (IndexedDB).
+- `src/bundle.ts`: el archivo para seguir en otro equipo (zip con los datos y el audio en MP3).
 
 ## Créditos
 
-Hecho con ayuda de IA (Claude). Usa Whisper de OpenAI y Transformers.js de Hugging Face. Tipografías Bricolage Grotesque y Figtree.
+Hecho con ayuda de IA (Claude). Usa Whisper de OpenAI y Transformers.js de Hugging Face. Tipografías Bricolage Grotesque y Figtree. Compresión de audio con LAME (wasm-media-encoders).

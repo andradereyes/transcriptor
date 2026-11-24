@@ -376,6 +376,7 @@ body[data-state='preparing'] .status-title::after {
 }
 .dl-menu button { text-align: left; padding: 8px 10px; border-radius: 8px; font: 600 14px var(--display); }
 .dl-menu button:hover { background: var(--stage-2); }
+.dl-carry { border-top: 1px solid var(--stage-line); margin-top: 4px; border-radius: 0 0 8px 8px; }
 .dl-menu small { font-weight: 500; color: var(--stage-muted); margin-left: 4px; }
 .dl-times {
   display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 10px 4px;

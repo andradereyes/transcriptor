@@ -563,6 +563,13 @@ body.no-audio .wave-box, body.no-audio .transport, body.no-audio .zoom, body.no-
   animation: pop-in .18s ease;
 }
 .stage > .stage-top { z-index: 3; } /* el panel de Apariencia queda sobre la onda */
+.set-tabs { display: flex; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--stage-line); }
+.set-tabs button {
+  flex: 1; padding: 6px 4px 9px; font: 650 13.5px var(--display); color: var(--stage-muted);
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.set-tabs button:hover { color: var(--stage-ink); }
+.set-tabs button[aria-selected='true'] { color: var(--stage-ink); border-bottom-color: var(--accent); }
 .set-label { margin: 0 0 8px; font: 650 13px var(--display); color: var(--stage-muted); }
 .set-label + * { margin-bottom: 14px; }
 .seg-control { display: flex; background: var(--stage-2); border-radius: 9px; padding: 3px; gap: 2px; }

@@ -59,7 +59,7 @@
           </span>
           <span class="clock" id="clock"></span>
           <button class="settings-btn" id="settings-btn" title="Ajustes" aria-label="Ajustes" aria-expanded="false">
-            <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3a2 2 0 0 1 1.5-3.3H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3Zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg>
+            <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.47.47 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.48.48 0 0 0-.12-.61l-2.01-1.58ZM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2Z"/></svg>
           </button>
           <div class="settings" id="settings" hidden>
             <div class="set-vocab" id="set-vocab" hidden>
@@ -70,6 +70,11 @@
               <div class="vocab" id="vocab"></div>
             </div>
             <div id="set-main">
+            <div class="set-tabs" role="tablist" aria-label="Ajustes">
+              <button role="tab" data-tab="look" aria-selected="true">Apariencia</button>
+              <button role="tab" data-tab="work" aria-selected="false">Transcripción</button>
+            </div>
+            <div class="set-panel" data-panel="look">
             <p class="set-label">Tema</p>
             <div class="seg-control" id="theme-opts" role="radiogroup" aria-label="Tema">
               <button data-theme-opt="auto">Automático</button>
@@ -89,6 +94,8 @@
               <button data-text="normal">Normal</button>
               <button data-text="large">Grande</button>
             </div>
+            </div>
+            <div class="set-panel" data-panel="work" hidden>
             <p class="set-label">Marcar palabras dudosas</p>
             <div class="seg-control" role="radiogroup" aria-label="Cuántas palabras dudosas marcar">
               <button data-threshold="0.25">Pocas</button>
@@ -105,6 +112,7 @@
               <span>Sonido al terminar</span>
               <input type="checkbox" id="sound-on" />
             </label>
+            </div>
             <p class="set-version" id="version"></p>
             </div>
           </div>
@@ -219,8 +227,7 @@
                   <strong>Palabras dudosas</strong>
                   Las que están en amarillo son las que el modelo no está seguro de haber oído bien. Tócalas para
                   escuchar ese momento y corregirlas, o usa «Revisarlas» para ir de una en una.
-                  <strong>¿Muchas o muy pocas?</strong>
-                  En Ajustes eliges cuántas marcar.
+                  En Ajustes (el engranaje) puedes elegir si marcar más o menos palabras.
                 </span>
               </span>
               <button class="chip-btn" id="review" hidden>Revisarlas</button>

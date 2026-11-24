@@ -1987,6 +1987,17 @@ function saveRules() {
 }
 
 /* En Ajustes, la lista va en su propia vista, para que no alargue el panel. */
+/* Ajustes en dos pestañas: apariencia y transcripción. */
+function showSettingsTab(tab: 'look' | 'work') {
+  for (const b of document.querySelectorAll<HTMLElement>('.set-tabs [data-tab]')) {
+    b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  }
+  for (const p of document.querySelectorAll<HTMLElement>('.set-panel')) p.hidden = p.dataset.panel !== tab;
+}
+for (const b of document.querySelectorAll<HTMLElement>('.set-tabs [data-tab]')) {
+  b.addEventListener('click', () => showSettingsTab(b.dataset.tab as 'look' | 'work'));
+}
+
 function showVocab(open: boolean) {
   $('set-vocab').hidden = !open;
   $('set-main').hidden = open;

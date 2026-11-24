@@ -695,7 +695,9 @@ body[data-state='preparing'] .status-title::after { animation: none; }
 :root[data-pattern='shapes'] .shapes { display: block; }
 .shapes svg { position: absolute; overflow: visible;
   animation: drift var(--dur) ease-in-out var(--delay) infinite alternate; }
-body:not([data-state='empty']) .shapes svg { animation-play-state: paused; }
+/* Las figuras se detienen solo durante el trabajo pesado. */
+body[data-state='opening'] .shapes svg, body[data-state='preparing'] .shapes svg,
+body[data-state='working'] .shapes svg { animation-play-state: paused; }
 body.has-text .shapes { opacity: .45; }
 @keyframes drift {
   from { transform: translate(0, 0) rotate(var(--r0)); }

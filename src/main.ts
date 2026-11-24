@@ -77,10 +77,10 @@ function setState(state: State) {
   document.body.dataset.state = state;
   wave.mode = state === 'ready' ? 'select' : state === 'working' || state === 'done' ? 'play' : 'none';
   wave.redraw();
-  // El fondo se ve siempre, pero solo se mueve al inicio y con el audio listo: mientras
-  // se abre el audio, se prepara el modelo o se transcribe, queda quieto para no quitarle
-  // procesador. En equipos sin tarjeta gráfica no se mueve nunca.
-  stageBg.set(true, device === 'webgpu' && (state === 'empty' || state === 'ready'));
+  // Quieto solo en el trabajo pesado. Sin tarjeta gráfica, a menos cuadros por segundo; al
+  // terminar (escuchando o corrigiendo), más lento todavía.
+  const heavy = state === 'opening' || state === 'preparing' || state === 'working';
+  stageBg.set(true, !heavy, state === 'done' ? 15 : device === 'webgpu' ? 30 : 20);
 }
 
 function state(): State {

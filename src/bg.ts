@@ -29,6 +29,9 @@ export class StageBackground {
   private ctx: CanvasRenderingContext2D;
   private raf = 0;
   private running = false;
+  /** Cuadros por segundo pedidos, y si el panel está a la vista (fuera de ella no se dibuja). */
+  private fps = 30;
+  private onScreen = true;
   /** Segundos de animación. Solo avanza mientras el fondo se mueve: quieto, queda congelado. */
   private time = 0;
   private lastFrame = 0;
@@ -39,14 +42,19 @@ export class StageBackground {
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
     new ResizeObserver(() => this.draw()).observe(canvas);
+    // Si el panel sale de la pantalla (scroll), la animación se pausa sola.
+    new IntersectionObserver(([entry]) => {
+      this.onScreen = entry.isIntersecting;
+    }).observe(canvas);
   }
 
   /**
-   * Muestra el fondo y decide si se mueve. Mientras se transcribe queda quieto (un solo
-   * cuadro dibujado), para no restarle rendimiento al modelo.
+   * Muestra el fondo y decide si se mueve, y a cuántos cuadros por segundo. En el trabajo
+   * pesado (abrir el audio, preparar el modelo, transcribir) queda quieto: un solo cuadro.
    */
-  set(visible: boolean, animated: boolean) {
+  set(visible: boolean, animated: boolean, fps = 30) {
     this.canvas.classList.toggle('on', visible);
+    this.fps = fps;
     const run = visible && animated;
     if (run === this.running) {
       if (visible && !run) this.draw();
@@ -56,10 +64,10 @@ export class StageBackground {
     cancelAnimationFrame(this.raf);
     if (run) {
       this.lastFrame = performance.now();
-      // A 30 cuadros por segundo: se mueve lento y así gasta la mitad.
+      // A pocos cuadros por segundo: se mueve lento y así gasta poco.
       const tick = (now: number) => {
         this.raf = requestAnimationFrame(tick);
-        if (now - this.lastFrame < 30) return;
+        if (!this.onScreen || now - this.lastFrame < 1000 / this.fps - 2) return;
         this.time += Math.min(0.1, (now - this.lastFrame) / 1000);
         this.lastFrame = now;
         this.draw();

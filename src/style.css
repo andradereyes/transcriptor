@@ -390,6 +390,24 @@ body[data-state='preparing'] .status-title::after {
 }
 .dl-times input { accent-color: var(--accent); margin: 0; }
 
+.search-bar {
+  display: flex; align-items: center; gap: 6px; margin-top: 12px; padding: 4px 4px 4px 12px;
+  border-radius: 10px; background: var(--stage-2); animation: rise-in .2s ease both;
+}
+body:not([data-state='working']):not([data-state='done']) .search-bar { display: none; }
+.search-bar > svg { width: 17px; height: 17px; color: var(--stage-muted); }
+.search-bar input {
+  flex: 1; min-width: 0; border: none; background: none; color: var(--stage-ink);
+  font: 500 15px var(--text); padding: 6px 2px; outline: none;
+}
+.search-bar input::-webkit-search-cancel-button { display: none; }
+.search-count { font: 600 12.5px var(--display); color: var(--stage-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.search-bar .zoom-btn { background: none; }
+.search-bar .zoom-btn:hover:not(:disabled) { background: var(--stage-line); }
+/* Más específico que las dudosas, para que la búsqueda se vea encima del amarillo. */
+.sheet .w.hit, .sheet .w.doubt.hit { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 2px; }
+.sheet .w.hit-now, .sheet .w.doubt.hit-now { background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 2px var(--accent); }
+
 .error { color: var(--danger); margin: 14px 4px 0; }
 .error p { margin: 0; }
 .error-detail { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
@@ -531,6 +549,9 @@ body.no-audio .wave-box, body.no-audio .transport, body.no-audio .zoom, body.no-
   .review { display: contents; }
   .transport { grid-row: 1; }
   .review-main { grid-column: 1; grid-row: 2; }
+  /* En el celular, «108 dudosas»: la ⓘ de al lado explica qué son. */
+  .review-count .long { display: none; }
+  .review-count { white-space: nowrap; }
   .tools { grid-column: 2; grid-row: 2; }
   .work-actions .chip-btn.ghost { box-shadow: inset 0 0 0 1px var(--stage-line); }
   .spacer { display: none; }

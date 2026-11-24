@@ -1106,6 +1106,138 @@ $('other-part').addEventListener('click', async () => {
 
 $('new-audio').addEventListener('click', () => newBtn.click());
 
+/* ---------- Buscar en el texto ----------
+ * Sin importar mayúsculas, tildes ni signos: «tension» encuentra «Tensión,». Se resalta
+ * cada palabra de cada coincidencia; la actual, más fuerte. Con el texto que sigue
+ * llegando, la búsqueda se actualiza sola. */
+
+const searchBar = $<HTMLElement>('search-bar');
+const searchInput = $<HTMLInputElement>('search-input');
+const searchCount = $<HTMLElement>('search-count');
+let hits: HTMLElement[][] = [];
+let hitIndex = -1;
+let searchTimer = 0;
+
+const fold = (t: string) =>
+  t
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+function clearHits() {
+  for (const w of transcriptEl.querySelectorAll('.w.hit')) w.classList.remove('hit', 'hit-now');
+}
+
+function runSearch(keepPosition: boolean) {
+  const q = fold(searchInput.value);
+  const current = hits[hitIndex]?.[0];
+  clearHits();
+  hits = [];
+  hitIndex = -1;
+  if (!q) {
+    searchCount.textContent = '';
+    return;
+  }
+  // Todo el texto en una línea, sabiendo a qué palabra pertenece cada letra.
+  const all = words();
+  let text = '';
+  const owner: number[] = [];
+  all.forEach((w, i) => {
+    const t = fold(w.textContent ?? '');
+    if (!t) return;
+    if (text) {
+      text += ' ';
+      owner.push(i);
+    }
+    text += t;
+    for (let k = 0; k < t.length; k++) owner.push(i);
+  });
+  for (let pos = text.indexOf(q); pos >= 0; pos = text.indexOf(q, pos + q.length)) {
+    hits.push(all.slice(owner[pos], owner[pos + q.length - 1] + 1));
+  }
+  for (const h of hits) for (const w of h) w.classList.add('hit');
+  if (hits.length) {
+    const kept = keepPosition && current ? hits.findIndex((h) => h.includes(current)) : -1;
+    hitIndex = kept >= 0 ? kept : 0;
+  }
+}
+
+function showHit(scroll: boolean) {
+  for (const w of transcriptEl.querySelectorAll('.w.hit-now')) w.classList.remove('hit-now');
+  searchCount.textContent = !searchInput.value.trim()
+    ? ''
+    : hits.length
+      ? `${hitIndex + 1} de ${hits.length}`
+      : 'Sin resultados';
+  const h = hits[hitIndex];
+  if (!h) return;
+  for (const w of h) w.classList.add('hit-now');
+  if (scroll) h[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function stepHit(d: number) {
+  if (!hits.length) return;
+  hitIndex = (hitIndex + d + hits.length) % hits.length;
+  showHit(true);
+}
+
+function openSearch() {
+  if (!segments.length) return;
+  ensureBackState();
+  searchBar.hidden = false;
+  searchInput.focus();
+  searchInput.select();
+  if (searchInput.value) {
+    runSearch(true);
+    showHit(true);
+  }
+}
+
+function closeSearch() {
+  searchBar.hidden = true;
+  clearHits();
+  hits = [];
+  hitIndex = -1;
+  searchCount.textContent = '';
+}
+
+/** Con texto nuevo o corregido, la búsqueda abierta se vuelve a hacer (sin mover la vista). */
+function refreshSearchSoon() {
+  if (searchBar.hidden || !searchInput.value.trim()) return;
+  clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(() => {
+    runSearch(true);
+    showHit(false);
+  }, 300);
+}
+
+$('search-btn').addEventListener('click', () => (searchBar.hidden ? openSearch() : closeSearch()));
+$('search-close').addEventListener('click', closeSearch);
+$('search-prev').addEventListener('click', () => stepHit(-1));
+$('search-next').addEventListener('click', () => stepHit(1));
+searchInput.addEventListener('input', () => {
+  runSearch(false);
+  showHit(true);
+});
+searchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    stepHit(e.shiftKey ? -1 : 1);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSearch();
+  }
+});
+document.addEventListener('keydown', (e) => {
+  // Ctrl + F (Cmd + F en Mac) abre esta búsqueda cuando hay texto.
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && segments.length) {
+    e.preventDefault();
+    openSearch();
+  }
+});
+
 /* ---------- Llevar a otro equipo ---------- */
 
 let exporting = false;
@@ -1700,6 +1832,7 @@ let paraStart = 0;
 let wordId = 0;
 
 function resetText() {
+  if (searchBar && !searchBar.hidden) closeSearch();
   covered = [];
   segments = [];
   segViews.length = 0;
@@ -1892,10 +2025,11 @@ function doubts() {
 
 function updateReview() {
   saveSoon();
+  refreshSearchSoon();
   const list = doubts();
   const n = list.length;
   reviewCount.innerHTML =
-    n === 0 ? (running ? '' : 'Sin palabras dudosas') : `<b>${n}</b> ${n === 1 ? 'palabra dudosa' : 'palabras dudosas'}`;
+    n === 0 ? (running ? '' : 'Sin palabras dudosas') : `<b>${n}</b> <span class="long">${n === 1 ? 'palabra' : 'palabras'} </span>${n === 1 ? 'dudosa' : 'dudosas'}`;
   reviewBtn.textContent = n === 1 ? 'Revisarla' : 'Revisarlas';
   reviewBtn.hidden = n === 0;
   // Franja bajo la onda con el momento de cada palabra dudosa.
@@ -2549,6 +2683,7 @@ function closeOverlay(): boolean {
   else if (!settingsBox.hidden) toggleSettings(false);
   else if (!pop.hidden) closeEditor();
   else if (!dlMenu.hidden) toggleDownload(false);
+  else if (!searchBar.hidden) closeSearch();
   else return false;
   return true;
 }

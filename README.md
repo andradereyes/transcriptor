@@ -14,6 +14,7 @@ Reemplaza una versión anterior que dependía de un modelo de Google en vista pr
 - **Marca las palabras dudosas**, las que el modelo no está seguro de haber oído bien, para revisar solo esas. Se elige en Ajustes (engranaje → Transcripción) cuántas marcar: pocas, normal o muchas. Bajo la onda aparecen como rayitas, y junto al contador hay una ⓘ que explica qué son.
 - **Permite corregir en la página.** Al tocar una palabra suena ese momento y se puede corregir. «Revisar» recorre las dudosas una por una. Se pueden unir palabras («Lolla palooza» → «Lollapalooza») y aplicar una corrección a todas las veces que aparece.
 - **Recuerda las correcciones.** Las que se marcan con «recordar» se aplican solas en lo que siga llegando y en los próximos audios. Quedan guardadas en el navegador y se pueden borrar en Ajustes.
+- **Buscar en el texto:** la lupa (o Ctrl + F) abre una barra que resalta todas las coincidencias, sin importar mayúsculas, tildes ni signos, y salta entre ellas con Enter y Shift + Enter («3 de 18»). Funciona también mientras transcribe: se actualiza con el texto que va llegando.
 - **Funciona como reproductor:** play, ±10 s, velocidad, zoom en la onda (botones, pellizco o Ctrl + rueda; Shift + rueda o arrastrar para moverse) y resaltado de la frase que suena.
 - **Avisa al terminar** con un sonido corto, que se puede apagar.
 - **Otra parte del mismo audio:** al terminar se puede transcribir lo que falta (todo o un tramo). Lo ya transcrito se ve en color en la onda y se salta; el texto nuevo queda en su lugar según el minuto.

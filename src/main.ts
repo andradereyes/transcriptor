@@ -3,6 +3,7 @@ import '@fontsource-variable/figtree';
 import './style.css';
 import { SAMPLE_RATE, decodeAudio, readFile, splitAtPauses, toPcm, toWav, type Pcm } from './audio';
 import { toDocx, toSrt } from './export';
+import { canDecodeInPieces, decodeMp4InPieces, isMp4 } from './decode';
 import { BUNDLE_EXT, encodeMp3, isBundle, makeBundle, readBundle } from './bundle';
 import { deleteSaved, getAudio, listSaved, putAudio, putSaved, type Saved, type SavedSegment } from './history';
 import { MODELS, type FromWorker, type ModelKey, type Segment, type ToWorker } from './types';
@@ -408,8 +409,27 @@ function quickDuration(f: File): Promise<number | null> {
   });
 }
 
-/** Lee y decodifica mostrando el avance: la lectura es real; la decodificación, estimada. */
-async function openWithProgress(f: File, title = 'Abriendo el audio', stillWanted = () => true): Promise<Float32Array> {
+/**
+ * Abre un archivo mostrando el avance y lo deja en 16 bits. Los MP4 (m4a, mp4, mov) se
+ * decodifican por pedazos, con avance real y poca memoria (ver decode.ts); si eso no
+ * resulta, o con otros formatos, se usa decodeAudioData con avance estimado.
+ */
+async function openWithProgress(f: File, title = 'Abriendo el audio', stillWanted = () => true): Promise<Pcm> {
+  if (canDecodeInPieces() && (await isMp4(f).catch(() => false))) {
+    try {
+      setStage(title, 'Decodificando el sonido', 0);
+      return await decodeMp4InPieces(f, (p) => {
+        if (stillWanted()) setStage(title, 'Decodificando el sonido', p);
+      });
+    } catch (err) {
+      console.warn('No se pudo decodificar por pedazos; se usa el método de siempre.', err);
+    }
+  }
+  return toPcm(await openWhole(f, title, stillWanted));
+}
+
+/** Lee y decodifica el archivo entero: la lectura con avance real; la decodificación, estimada. */
+async function openWhole(f: File, title: string, stillWanted: () => boolean): Promise<Float32Array> {
   const durationP = quickDuration(f);
   setStage(title, 'Leyendo el archivo', 0);
   const buffer = await readFile(f, (p) => {
@@ -432,7 +452,7 @@ async function openWithProgress(f: File, title = 'Abriendo el audio', stillWante
 }
 
 async function openPcmWithProgress(f: File, title?: string): Promise<Pcm> {
-  return toPcm(await openWithProgress(f, title));
+  return openWithProgress(f, title);
 }
 
 /**
@@ -466,7 +486,7 @@ async function setFile(f: File | undefined) {
   try {
     const audio = await openWithProgress(f, 'Abriendo el audio', () => file === f);
     if (file !== f) return;
-    audioData = toPcm(audio);
+    audioData = audio;
     computeVoiced(audioData);
     duration = audio.length / 16000;
     if (wavUrl) URL.revokeObjectURL(wavUrl);
@@ -1676,7 +1696,7 @@ async function attachAudio(f: File, save: boolean) {
   try {
     const audio = await openWithProgress(f);
     if (currentId !== id) return;
-    const pcm = toPcm(audio);
+    const pcm = audio;
     computeVoiced(pcm);
     file = f;
     duration = audio.length / 16000;

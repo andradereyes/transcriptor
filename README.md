@@ -47,6 +47,7 @@ Como referencia, en un notebook con gráfica integrada Intel y 8 GB de RAM, el m
 - **Audios largos:** Whisper procesa 30 segundos a la vez. El audio se corta en tramos de menos de 30 s, en el punto más silencioso entre los 18 y los 29,5 s, para no partir palabras. Los tramos sin voz se saltan, porque Whisper tiende a inventar frases en el silencio. Si el modelo termina un tramo antes de tiempo y queda voz, ese resto se transcribe aparte.
 - **Palabras dudosas:** durante la generación se guarda la probabilidad que el modelo le dio a cada token. Una palabra es tan segura como su token menos seguro, sin contar la puntuación.
 - **Bucles de repetición:** con ruido o silencio, Whisper a veces repite lo mismo («. . . . .»). Cuando pasa, se detiene ese tramo y se reintenta con algo de azar (temperatura 0,4 y luego 0,8), como hace la versión original de Whisper. En equipos sin tarjeta gráfica se reintenta una sola vez, porque cada intento cuesta lo mismo que el tramo entero. Si no se arregla, se borra la parte repetida y queda un aviso para escuchar ese tramo.
+- **Archivos m4a, mp4 y mov:** se decodifican por pedazos. Con [mp4box](https://github.com/gpac/mp4box.js) se saca solo la pista de audio, se decodifica de a poco con WebCodecs (el decodificador del sistema) y cada pedazo pasa a un canal y 16 kHz. Así un audio de una hora usa unos 400 MB en vez de más de 4 GB (lo que no cabía en un celular), y un video pesado no se carga entero. Si el navegador no tiene WebCodecs o algo falla, se usa decodeAudioData con el archivo completo, como con los otros formatos.
 - **Sincronía con el audio:** en computadores se reproduce una copia en WAV del audio decodificado, no el archivo original, porque Chrome salta de forma imprecisa en los MP3 de tasa variable y el texto quedaba desfasado. En iPad y iPhone se reproduce el archivo original, para no gastar memoria en la copia.
 - **Siempre se ve cómo va:** leer el archivo y descargar el modelo muestran su avance real. Los pasos que no lo informan (decodificar el audio, cargar el modelo, la primera prueba, recargarlo por falta de memoria) muestran un porcentaje estimado y los segundos que llevan; la estimación usa lo que demoró ese paso antes en el mismo equipo y se ajusta cada vez.
 - **Datos al terminar:** la línea bajo el texto dice la velocidad (× tiempo real), el modelo, si usó tarjeta gráfica o cuántos núcleos, y cuántos tramos se repitieron y cuántas veces se reinició. Sirve para diagnosticar con una captura.
@@ -84,8 +85,9 @@ Archivos principales:
 - `src/bg.ts`: el fondo animado del panel.
 - `src/export.ts`: Word y subtítulos.
 - `src/history.ts`: el historial (IndexedDB).
+- `src/decode.ts`: decodificación por pedazos de m4a, mp4 y mov.
 - `src/bundle.ts`: el archivo para seguir en otro equipo (zip con los datos y el audio en MP3).
 
 ## Créditos
 
-Hecho con ayuda de IA (Claude). Usa Whisper de OpenAI y Transformers.js de Hugging Face. Tipografías Bricolage Grotesque y Figtree. Compresión de audio con LAME (wasm-media-encoders).
+Hecho con ayuda de IA (Claude). Usa Whisper de OpenAI y Transformers.js de Hugging Face. Tipografías Bricolage Grotesque y Figtree. Compresión de audio con LAME (wasm-media-encoders). Lectura de MP4 con mp4box.js.

@@ -14,7 +14,7 @@ export const PEAKS_PER_SECOND = 50;
  * Se usa el volumen medio (RMS) de cada trocito, no el pico, para que se noten las
  * pausas y las partes suaves aunque la onda muestre una hora entera.
  */
-export function computePeaks(audio: Float32Array, sampleRate = 16000): Float32Array {
+export function computePeaks(audio: Float32Array | Int16Array, sampleRate = 16000): Float32Array {
   const n = Math.max(1, Math.ceil((audio.length / sampleRate) * PEAKS_PER_SECOND));
   const out = new Float32Array(n);
   const step = audio.length / n;

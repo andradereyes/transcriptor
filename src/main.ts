@@ -346,9 +346,93 @@ async function deleteModel(id: string) {
 
 /* ---------- Archivo ---------- */
 
-/** Lee y decodifica un archivo, y lo deja en 16 bits (la mitad de memoria). */
+/** Lee y decodifica un archivo, y lo deja en 16 bits (la mitad de memoria). Sin mostrar avance. */
 async function openPcm(f: File): Promise<Pcm> {
   return toPcm(await decodeAudio(await readFile(f, () => {})));
+}
+
+/* ---------- Avance de los pasos que no informan cuánto llevan ----------
+ * Decodificar el audio o cargar el modelo no dan avance. Se estima con lo que demoró
+ * ese mismo paso antes en este equipo (se guarda y se ajusta cada vez) y se muestra un
+ * porcentaje que avanza parejo, más los segundos que lleva. Si se pasa de lo esperado,
+ * sigue subiendo cada vez más lento sin llegar al 100 %. */
+
+let estimateTimer = 0;
+
+function learnedMs(key: string, fallback: number): number {
+  const v = Number(localStorage.getItem(`tiempo:${key}`));
+  return v > 0 ? v : fallback;
+}
+
+/** Muestra un avance estimado. Devuelve la función que lo termina (y guarda lo que demoró). */
+function estimateStep(title: string, detail: string, key: string, fallbackMs: number, amount = 1) {
+  clearInterval(estimateTimer);
+  const t0 = performance.now();
+  const expected = Math.max(500, learnedMs(key, fallbackMs) * amount);
+  const tick = () => {
+    const ms = performance.now() - t0;
+    const r = ms / expected;
+    const pct = r < 1 ? 0.9 * r : 0.9 + 0.09 * (1 - Math.exp(-(r - 1)));
+    setStage(title, `${detail} · ${Math.max(1, Math.round(ms / 1000))} s`, pct);
+  };
+  tick();
+  estimateTimer = window.setInterval(tick, 250);
+  let done = false;
+  return (ok = true) => {
+    if (done) return;
+    done = true;
+    clearInterval(estimateTimer);
+    if (!ok || amount <= 0) return;
+    const per = (performance.now() - t0) / amount;
+    const old = Number(localStorage.getItem(`tiempo:${key}`));
+    localStorage.setItem(`tiempo:${key}`, String(Math.round(old > 0 ? old * 0.5 + per * 0.5 : per)));
+  };
+}
+
+/** Duración del audio sin decodificarlo (el navegador la lee del encabezado). */
+function quickDuration(f: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const el = document.createElement('audio');
+    const url = URL.createObjectURL(f);
+    const finish = (v: number | null) => {
+      clearTimeout(timer);
+      el.removeAttribute('src');
+      URL.revokeObjectURL(url);
+      resolve(v);
+    };
+    const timer = setTimeout(() => finish(null), 4000);
+    el.preload = 'metadata';
+    el.onloadedmetadata = () => finish(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null);
+    el.onerror = () => finish(null);
+    el.src = url;
+  });
+}
+
+/** Lee y decodifica mostrando el avance: la lectura es real; la decodificación, estimada. */
+async function openWithProgress(f: File, title = 'Abriendo el audio', stillWanted = () => true): Promise<Float32Array> {
+  const durationP = quickDuration(f);
+  setStage(title, 'Leyendo el archivo', 0);
+  const buffer = await readFile(f, (p) => {
+    if (stillWanted()) setStage(title, 'Leyendo el archivo', p);
+  });
+  const seconds = await durationP;
+  // Por minuto de audio (o por MB si no se supo la duración). Celulares e iPad, más lentos.
+  const slow = ios || /Android/i.test(navigator.userAgent);
+  const stop = seconds
+    ? estimateStep(title, 'Decodificando el sonido', `decodificar:${slow ? 'movil' : 'pc'}`, slow ? 900 : 250, seconds / 60)
+    : estimateStep(title, 'Decodificando el sonido', `decodificar-mb:${slow ? 'movil' : 'pc'}`, slow ? 400 : 120, f.size / 1024 ** 2);
+  try {
+    const audio = await decodeAudio(buffer);
+    stop();
+    return audio;
+  } catch (err) {
+    stop(false);
+    throw err;
+  }
+}
+
+async function openPcmWithProgress(f: File, title?: string): Promise<Pcm> {
+  return toPcm(await openWithProgress(f, title));
 }
 
 /**
@@ -380,13 +464,7 @@ async function setFile(f: File | undefined) {
   wave.set(null, 0);
   setState('opening');
   try {
-    setStage('Abriendo el audio', 'Leyendo el archivo', 0);
-    const buffer = await readFile(f, (p) => {
-      if (file === f) setStage('Abriendo el audio', 'Leyendo el archivo', p);
-    });
-    if (file !== f) return;
-    setStage('Abriendo el audio', 'Decodificando el sonido', null);
-    const audio = await decodeAudio(buffer);
+    const audio = await openWithProgress(f, 'Abriendo el audio', () => file === f);
     if (file !== f) return;
     audioData = toPcm(audio);
     computeVoiced(audioData);
@@ -639,8 +717,7 @@ async function continueFrom() {
     if (!worker) {
       resumeRow.hidden = true;
       setState('preparing');
-      setStage('Abriendo el audio', 'Leyendo el archivo', null);
-      audio = await openPcm(file);
+      audio = await openPcmWithProgress(file);
       await prepareModel(selected);
     }
     await transcribeRecovering(stoppedAt, job.end, audio);
@@ -669,34 +746,47 @@ async function prepareModel(model: ModelKey) {
   worker?.terminate();
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const cached = await isCached(modelInfo.id);
-  const step1 = cached ? 'Leyendo el modelo guardado' : 'Descargando el modelo';
   const where = device === 'webgpu' ? 'en la tarjeta gráfica' : 'en memoria';
-  setStage('Preparando el modelo', `1 de 3 · ${step1}`, 0);
+  // Si el modelo ya está guardado son dos pasos (cargarlo y probarlo); si no, primero se descarga.
+  const total = cached ? 2 : 3;
+  const n = (k: number) => `${k - (3 - total)} de ${total}`;
+  const gpu = device === 'webgpu';
+  const loadMs = { turbo: gpu ? 15000 : 25000, small: gpu ? 6000 : 8000, base: gpu ? 3000 : 3000 }[model];
+  const testMs = { turbo: gpu ? 8000 : 15000, small: gpu ? 4000 : 5000, base: 2000 }[model];
+  let stopStep: (ok?: boolean) => void = () => {};
+  const startLoading = () => {
+    stopStep = estimateStep('Preparando el modelo', `${n(2)} · Cargándolo ${where}`, `cargar:${model}:${device}`, loadMs);
+  };
+  if (cached) startLoading();
+  else setStage('Preparando el modelo', `${n(1)} · Descargando el modelo`, 0);
   // Hilos del procesador para el modelo en CPU. En iPhone y iPad, dos, por la memoria.
   // Si con varios hilos no carga, se recuerda y se usa uno solo.
   const threads = threadCount();
   usedThreads = device === 'wasm' && crossOriginIsolated ? threads : 1;
   send({ type: 'load', model, device, fp16, ios, threads });
-  let filesDone = false;
+  let filesDone = cached;
   const ready = until('ready', (msg) => {
     if (msg.type === 'download' && !filesDone) {
       if (msg.total > 0 && msg.loaded >= msg.total) {
         filesDone = true;
-        setStage('Preparando el modelo', `2 de 3 · Cargándolo ${where}`, null);
+        startLoading();
       } else {
         setStage(
           'Preparando el modelo',
-          `1 de 3 · ${step1}` + (cached ? '' : ` · ${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}`),
+          `${n(1)} · Descargando el modelo · ${formatBytes(msg.loaded)} de ${formatBytes(msg.total)}`,
           msg.total ? msg.loaded / msg.total : 0,
         );
       }
     } else if (msg.type === 'status' && msg.text === 'warmup') {
-      setStage('Preparando el modelo', '3 de 3 · Primera prueba', null);
+      stopStep();
+      stopStep = estimateStep('Preparando el modelo', `${n(3)} · Primera prueba`, `probar:${model}:${device}`, testMs);
     }
   });
   try {
     await ready;
+    stopStep();
   } catch (err) {
+    stopStep(false);
     const text = err instanceof Error ? err.message : String(err);
     if (device !== 'wasm' || threads === 1 || /fetch|network|Failed to load/i.test(text)) throw err;
     console.warn('No cargó con varios hilos; se intenta con uno.', err);
@@ -744,7 +834,7 @@ async function transcribeRecovering(from: number, to: number, audio: Pcm | null,
       setStage('Liberando memoria', `Se reinicia el modelo y sigue desde ${formatTime(from)}`, null);
       // Un momento para que el sistema recupere la memoria del proceso cerrado.
       await new Promise((r) => setTimeout(r, 500));
-      audio = await openPcm(f);
+      audio = await openPcmWithProgress(f, 'Liberando memoria');
       await prepareModel(selected);
     }
   }
@@ -804,8 +894,14 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
     setStage('Transcribiendo', `${formatTime(shown)} de ${formatTime(to)}${etaText}`, (shown - job.start) / span);
     wave.setDone(job.start, shown);
   };
+  // Mientras el worker recarga el modelo por falta de memoria, se muestra eso y no el avance.
+  let recovering: ((ok?: boolean) => void) | null = null;
+  const endRecovering = () => {
+    recovering?.(false);
+    recovering = null;
+  };
   const tick = () => {
-    if (paused || stopping) return;
+    if (paused || stopping || recovering) return;
     const now = clock();
     if (secRate > 0) {
       const est = Math.min(anchor.sec + secRate * (now - anchor.t), upTo - 0.3, to);
@@ -834,6 +930,7 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
   send({ type: 'transcribe', audio, batch, start: from, end: to }, audio ? [audio.buffer] : []);
   const done = await until('done', (msg) => {
     if (msg.type === 'progress') {
+      endRecovering();
       appendSegments(msg.segments);
       lastDone = msg.doneSeconds;
       doneUpTo = msg.doneSeconds;
@@ -851,6 +948,7 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
       tick();
       setPending(msg.doneSeconds < to && !stopping ? msg.doneSeconds : null, '');
     } else if (msg.type === 'live') {
+      endRecovering();
       upTo = Math.max(upTo, msg.upTo);
       totalWork = msg.totalWork;
       if (startWork < 0) startWork = msg.doneWork;
@@ -865,9 +963,14 @@ async function transcribeRange(from: number, to: number, audio: Pcm | null, last
     } else if (msg.type === 'status' && msg.text === 'recovering') {
       // Se acabó la memoria: el worker recarga el modelo y repite el tramo. No se pierde nada.
       restartsTotal++;
-      setStage('Liberando memoria', `Sigue desde ${formatTime(lastDone)} en un momento`, null);
+      endRecovering();
+      const m = loadedModel ?? selected;
+      recovering = estimateStep('Liberando memoria', `Sigue desde ${formatTime(lastDone)}`, `cargar:${m}:${device}`, 8000);
     }
-  }, 150_000).finally(() => clearInterval(timer));
+  }, 150_000).finally(() => {
+    clearInterval(timer);
+    endRecovering();
+  });
   stopping = false;
   paused = false;
 
@@ -1083,9 +1186,8 @@ $('other-part').addEventListener('click', async () => {
   closeEditor();
   resumeRow.hidden = true;
   setState('opening');
-  setStage('Abriendo el audio', 'Leyendo el archivo', null);
   try {
-    audioData = await openPcm(f);
+    audioData = await openPcmWithProgress(f);
     computeVoiced(audioData);
   } catch (err) {
     showError(err, f);
@@ -1571,9 +1673,8 @@ async function attachAudio(f: File, save: boolean) {
   if (running) return;
   const id = currentId;
   setState('opening');
-  setStage('Abriendo el audio', 'Leyendo el archivo', null);
   try {
-    const audio = await decodeAudio(await readFile(f, () => {}));
+    const audio = await openWithProgress(f);
     if (currentId !== id) return;
     const pcm = toPcm(audio);
     computeVoiced(pcm);

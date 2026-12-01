@@ -90,4 +90,4 @@ Archivos principales:
 
 ## Créditos
 
-Hecho con ayuda de IA (Claude). Usa Whisper de OpenAI y Transformers.js de Hugging Face. Tipografías Bricolage Grotesque y Figtree. Compresión de audio con LAME (wasm-media-encoders). Lectura de MP4 con mp4box.js.
+Hecho con apoyo de IA (Claude). Usa Whisper de OpenAI y Transformers.js de Hugging Face. Tipografías Bricolage Grotesque y Figtree. Compresión de audio con LAME (wasm-media-encoders). Lectura de MP4 con mp4box.js.

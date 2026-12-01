@@ -8,12 +8,28 @@
     <meta name="theme-color" content="#efece6" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#121114" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- Vista previa al compartir el enlace (WhatsApp, LinkedIn, etc.) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://transcribe.andradereyes.cl/" />
+    <meta property="og:title" content="Transcriptor" />
+    <meta property="og:description" content="Transcribe audios en español en tu dispositivo. El audio no se sube a ningún servidor." />
+    <meta property="og:image" content="https://transcribe.andradereyes.cl/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Transcriptor. Transcribe audios en español en tu dispositivo." />
+    <meta property="og:locale" content="es_CL" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body data-state="empty">
     <div class="backdrop" aria-hidden="true"></div>
     <div class="shapes" id="shapes" aria-hidden="true"></div>
     <!-- Versión siempre a la vista: así se sabe cuál es con una captura de pantalla -->
     <p class="version-tag" id="version-tag"></p>
+    <!-- Quién la hizo y dónde está el código. Solo en la pantalla de inicio, para no tapar nada al trabajar -->
+    <p class="credit">
+      <a href="https://andradereyes.cl" target="_blank" rel="noopener">Diego Andrade Reyes</a>
+      · <a href="https://github.com/andradereyes/transcriptor" target="_blank" rel="noopener">Código en GitHub</a>
+    </p>
 
     <header class="topbar">
       <button class="how-btn" id="how-btn">¿Cómo funciona?</button>
@@ -27,8 +43,12 @@
         <li>Revisa, corrige y exporta.</li>
       </ol>
       <p class="how-note">
-        A diferencia de los servicios en línea, el audio nunca se sube a un servidor y todo pasa en tu dispositivo.
+        A diferencia de los servicios online, el audio nunca se sube a un servidor y todo pasa en tu dispositivo.
         Por eso es gratis, sin cuenta y sin límite de minutos, aunque la velocidad depende de tu equipo.
+      </p>
+      <p class="how-credit">
+        Hecha por <a href="https://andradereyes.cl" target="_blank" rel="noopener">Diego Andrade Reyes</a> con apoyo de IA.
+        El código es abierto y está en <a href="https://github.com/andradereyes/transcriptor" target="_blank" rel="noopener">GitHub</a>.
       </p>
       <form method="dialog"><button class="chip-btn accent">Entendido</button></form>
     </dialog>
